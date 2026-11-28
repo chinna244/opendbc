@@ -51,19 +51,22 @@ def create_acc_command(packer, bus, counter, accel, *, long_active, acc_availabl
 
 
 def create_crz_ctrl(packer, bus, long_active, acc_available, gap_setting, acc_active_2, *, lead_distance=0,
-                    hbc_request=False, hands_off=False, lkas_white=False, lane_info=None):
+                    hbc_request=False, hands_off=False, lkas_white=False, tja_state=0, lane_info=None):
   # CRZ_CTRL replaces radar cruise state and mirrors the driver's gap selection. The cluster draws
   # the lead from RADAR_HAS_LEAD; RADAR_LEAD_RELATIVE_DISTANCE is stock's 1 to 5 closeness bucket.
   # NEW_SIGNAL_3 (bit 13) relays the camera's high-beam request (0x440 BIT2) as the stock radar
   # does; the body raises the lamps and the cluster's green HBC light on it.
-  # hands_off: the stock radar's CRZ_CTRL while the OEM TJA camera asks for hands on the wheel
-  # (route 0000003c, dashcam, seg 6 ~380 s): byte 6 bits 0, 1 and 3 set (HANDS_OFF_STEERING and two
-  # unnamed bits), HANDS_ON_STEER_WARN 0. The 1/9 pair (our old 0x440 level 7 mirrored) drew the
-  # "Please hold steering wheel" text instead of the wheel icon.
+  # hands_off with tja_state 3: the stock radar's CRZ_CTRL while the OEM TJA camera asks for hands on the
+  # wheel (route 0000003c, dashcam, seg 6 ~380 s): byte 6 bits 0, 1 and 3 set (HANDS_OFF_STEERING and two
+  # unnamed bits), HANDS_ON_STEER_WARN 0. Any other hands_off is the 1/9 pair, the stock radar's mirror of
+  # our 0x440 level 7, which draws the "Please hold steering wheel" text.
   # MSG_1/MSG_1_INV and MSG_1_INV_COPY/MSG_1_COPY/NEW_SIGNAL_6 are the stock radar's copy of 0x440
   # LINE_VISIBLE/LINE_NOT_VISIBLE and the 3-bit LANE_LINES (99.9% of 488k pre-takeover frames). The
   # dash draws the lane lines from them; the fixed "not visible, LANE_LINES 1" kept them off.
   # lane_info is (LINE_VISIBLE, LINE_NOT_VISIBLE, LANE_LINES); None keeps that fixed state.
+  # Byte 4 bits 4-6 are the stock radar's copy of the 0x440 TJA state (route 0000003c: 2 standby, the
+  # white wheel; 4 TJA steering, the green wheel; 3 TJA engaged, where the OEM hands-on-wheel code
+  # rides). lkas_white sets 2; a nonzero tja_state (3 or 4) replaces it.
   visible, not_visible, lane_lines = lane_info if lane_info is not None else (0, 1, 1)
   values = {
     "MSG_1": int(visible),
@@ -80,11 +83,14 @@ def create_crz_ctrl(packer, bus, long_active, acc_available, gap_setting, acc_ac
     "ACC_ACTIVE_2": int(acc_active_2),
     "NEW_SIGNAL_3": int(hbc_request),
     "HANDS_OFF_STEERING": int(hands_off),
+    "HANDS_ON_STEER_WARN": 9 if hands_off and tja_state != 3 else 0,
   }
   addr, dat, bus = packer.make_can_msg("CRZ_CTRL", bus, values)
-  if lkas_white:
+  if tja_state:
+    dat = dat[:4] + bytes([(dat[4] & 0x8f) | (tja_state << 4)]) + dat[5:]
+  elif lkas_white:
     dat = dat[:4] + bytes([dat[4] | 0x20]) + dat[5:]
-  if hands_off:
+  if hands_off and tja_state == 3:
     dat = dat[:6] + bytes([dat[6] | 0x0a]) + dat[7:]
   return addr, dat, bus
 
@@ -161,7 +167,7 @@ def create_steering_control(packer, CP, frame, apply_torque, lkas):
   return packer.make_can_msg("CAM_LKAS", 0, values)
 
 
-def create_alert_command(packer, cam_msg: dict, ldw: bool, steer_required: bool):
+def create_alert_command(packer, cam_msg: dict, ldw: bool, steer_required: bool, icon: bool = False):
   # Preserve camera LKAS state. Keep TJA modes clear because its state machine does not own
   # the injected steering command.
   values = {s: cam_msg[s] for s in [
@@ -177,14 +183,15 @@ def create_alert_command(packer, cam_msg: dict, ldw: bool, steer_required: bool)
     "S1_HBEAM",
   ]}
   values.update({
-    # The OEM TJA camera's own hands-on-wheel request (route 0000003c, dashcam, seg 6 ~380 s):
-    # HANDS_WARN_3_BITS 5 plus byte 6 bit 0 (no DBC signal), both HANDS_ON_STEER_WARN bits clear.
-    # Level 7 with HANDS_ON_STEER_WARN_2 (route 00000267) draws the "Please hold steering wheel"
-    # text instead of the wheel icon. The camera's own frames with HANDS_ON_STEER_WARN are
-    # lane-departure warnings (LDW_WARN_LL / _RL set alongside), not a hands-off warning.
-    "HANDS_WARN_3_BITS": 0b101 if steer_required else 0,
-    "HANDS_ON_STEER_WARN": 0,
-    "HANDS_ON_STEER_WARN_2": 0,
+    # icon: the OEM TJA camera's own hands-on-wheel request (route 0000003c, dashcam, seg 6 ~380 s),
+    # HANDS_WARN_3_BITS 5 plus byte 6 bit 0 (no DBC signal), both HANDS_ON_STEER_WARN bits clear. It draws
+    # nothing outside TJA (routes 0000001e/20/21: TJA 2, no icon), so it goes out only with the TJA state.
+    # Otherwise level 7 with HANDS_ON_STEER_WARN_2 (route 00000267), which draws the "Please hold steering
+    # wheel" text. The camera's own frames with HANDS_ON_STEER_WARN are lane-departure warnings
+    # (LDW_WARN_LL / _RL set alongside), not a hands-off warning.
+    "HANDS_WARN_3_BITS": (0b101 if icon else 0b111) if steer_required else 0,
+    "HANDS_ON_STEER_WARN": int(steer_required and not icon),
+    "HANDS_ON_STEER_WARN_2": int(steer_required and not icon),
 
     # TODO: right lane works, left doesn't
     # TODO: need to do something about L/R
@@ -192,7 +199,7 @@ def create_alert_command(packer, cam_msg: dict, ldw: bool, steer_required: bool)
     "LDW_WARN_RL": 0,
   })
   addr, dat, bus = packer.make_can_msg("CAM_LANEINFO", 0, values)
-  if steer_required:
+  if steer_required and icon:
     dat = dat[:6] + bytes([dat[6] | 0x01]) + dat[7:]
   return addr, dat, bus
 

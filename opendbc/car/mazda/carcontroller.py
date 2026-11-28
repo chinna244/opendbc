@@ -145,6 +145,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.lead_icon = LeadIcon()
     self.dash_steer_warning = DashSteerWarning()
     self.dash_warning_on_bus = False
+    self.dash_tja_green = False
+    self.dash_icon_on_bus = False
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
@@ -329,10 +331,16 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     # Preserve the normal 2 Hz cadence; the exception is the immediate withdraw of anything
     # the last frame asserted.
-    withdraw_now = (self.mads_white_hud_on_bus and not white) or (self.dash_warning_on_bus and not steer_required)
+    # The wheel icon only draws inside the TJA state (the green wheel, openpilot on cruise and wheel); anywhere
+    # else the warning is the text. A switch between the two goes out at once, so the frames never mix.
+    icon = steer_required and self.dash_tja_green
+    withdraw_now = (self.mads_white_hud_on_bus and not white) or (self.dash_warning_on_bus and not steer_required) or \
+                   (self.dash_warning_on_bus and icon != self.dash_icon_on_bus)
     if self.frame % HUD_ALERT_FRAMES == 0 or withdraw_now:
-      alert = mazdacan.create_alert_command(self.packer, CS.cam_laneinfo, visual_alert == VisualAlert.ldw, steer_required)
+      alert = mazdacan.create_alert_command(self.packer, CS.cam_laneinfo, visual_alert == VisualAlert.ldw, steer_required,
+                                            icon=icon)
       self.dash_warning_on_bus = steer_required
+      self.dash_icon_on_bus = icon
       return [self.white_hud_frame(CS, alert, white)]
     return []
 
@@ -433,6 +441,13 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
         can_sends.extend(mazdacan.create_radar_frames(bus, self.radar_counter, g46l=self.g46l))
       self.radar_counter += 1
 
+    # Green follows openpilot steering under alpha long: it drops at once, and comes on only at the HUD frame's
+    # 2 Hz cadence, so a lateral flicker cannot strobe the dash.
+    if not (long_engaged and CC.latActive and CC_SP.mads.active):
+      self.dash_tja_green = False
+    elif self.frame % HUD_ALERT_FRAMES == 0:
+      self.dash_tja_green = True
+
     if radar_master and self.frame % CarControllerParams.LONG_STEP == 0:
       # Preserve the driver's main-switch state through restoration without advertising
       # openpilot engagement. CarState's public availability is already revoked.
@@ -462,10 +477,17 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
         # any cruise). The camera frame itself is untouched, and the car's own cruise never sees this frame.
         cruise_on = long_engaged or CS.out.cruiseState.available
         lkas_white = bus == 0 and (self.mads_white_hud_on_bus or (cruise_on and CC_SP.mads.active))
+        # With openpilot on both pedals and wheel the dash shows stock TJA: green while steering, and TJA 3
+        # under the hands-on-wheel icon code (the OEM camera's state for it). Everything else keeps the white
+        # wheel, and a hands warning there is the text code.
+        tja_state = (3 if self.dash_icon_on_bus else 4) if lkas_white and self.dash_tja_green else 0
+        # An icon warning still on 0x440 never pairs with the text code here: on the frame green drops, before
+        # update_hud resends 0x440, the hands bits stay off.
+        hands_off = self.dash_warning_on_bus and not (self.dash_icon_on_bus and tja_state != 3)
         can_sends.append(mazdacan.create_crz_ctrl(self.packer, bus, long_engaged, acc_available, gap, acc_active_2,
                                                   lead_distance=lead_distance, hbc_request=CS.hbc_request,
-                                                  hands_off=self.dash_warning_on_bus, lkas_white=lkas_white,
-                                                  lane_info=lane_info))
+                                                  hands_off=hands_off, lkas_white=lkas_white,
+                                                  tja_state=tja_state, lane_info=lane_info))
       self.long_counter += 1
 
     return can_sends

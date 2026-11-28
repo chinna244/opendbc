@@ -1670,3 +1670,58 @@ def test_cruise_frame_wheel_with_cruise_on_not_engaged(cc, cs, mads, available, 
   assert on_car and on_radar
   assert bool(on_car[0][4] & 0x20) == white
   assert not on_radar[0][4] & 0x20
+
+
+def _tja(dat) -> int:
+  return (dat[4] >> 4) & 7
+
+
+@pytest.mark.parametrize("engaged,lat,mads,expected", [
+  (True, True, True, 4),     # openpilot on cruise and wheel: stock TJA steering, the green wheel
+  (True, False, True, 2),    # lateral paused (standstill, fault): white
+  (False, True, True, 2),    # MADS steering, cruise not set: white, as before
+  (True, True, False, 0),    # MADS off: no wheel
+], ids=["green", "lat_paused", "cruise_not_set", "mads_off"])
+def test_cruise_frame_wheel_green_only_with_both(cc, cs, engaged, lat, mads, expected):
+  """CRZ_CTRL byte 4 bits 4-6 carry the TJA state the stock radar copies from 0x440: green (4) only while openpilot
+  holds both cruise and the wheel, white (2) otherwise with MADS. Never on bus 2."""
+  sends = []
+  for _ in range(seconds(1.0)):
+    sends += step_long(cc, cs, accel=0.3, long_active=engaged, enabled=engaged, available=True, cruise_engaged=engaged,
+                       lat_active=lat, mads_active=mads, v_ego=20.)
+  on_car = [d for a, d, b in sends if a == CRZ_CTRL and b == 0]
+  on_radar = [d for a, d, b in sends if a == CRZ_CTRL and b == 2]
+  assert on_car and on_radar
+  assert _tja(on_car[-1]) == expected
+  assert all(_tja(d) == 0 for d in on_radar)
+
+
+def test_cruise_frame_green_through_gas_override_white_after_cancel(cc, cs):
+  """A gas override keeps openpilot engaged (longActive low): still green. A cruise cancel with MADS still steering
+  turns the wheel back to white on the next frame."""
+  base = dict(accel=0.3, available=True, lat_active=True, mads_active=True, v_ego=20.)
+
+  def tja(cycles, **kw):
+    out = []
+    for _ in range(cycles):
+      out += [_tja(d) for a, d, b in step_long(cc, cs, **base, **kw) if a == CRZ_CTRL and b == 0]
+    return out
+
+  assert tja(seconds(1.0), cruise_engaged=True)[-1] == 4
+  assert set(tja(seconds(0.5), enabled=True, long_active=False, gas=True, cruise_engaged=True)) == {4}
+  assert set(tja(seconds(0.5), enabled=False, long_active=False, cruise_engaged=False)) == {2}
+
+
+def test_cruise_frame_green_drops_at_once_and_returns_on_cadence(cc, cs):
+  """Green waits for the 2 Hz HUD slot, so a lateral flicker cannot strobe the dash; it drops on the first frame."""
+  from opendbc.car.mazda.carcontroller import HUD_ALERT_FRAMES
+  both = dict(accel=0.3, available=True, cruise_engaged=True, mads_active=True, v_ego=20.)
+  cc.frame = 1
+  states = []
+  for _ in range(HUD_ALERT_FRAMES + 2):
+    states += [_tja(d) for a, d, b in step_long(cc, cs, lat_active=True, **both) if a == CRZ_CTRL and b == 0]
+  assert states[0] == 2 and states[-1] == 4
+  assert sorted(set(states)) == [2, 4] and states == sorted(states), "green came on before the cadence slot or blinked"
+  drop = [_tja(d) for a, d, b in step_long(cc, cs, lat_active=False, **both) if a == CRZ_CTRL and b == 0]
+  drop += [_tja(d) for a, d, b in step_long(cc, cs, lat_active=False, **both) if a == CRZ_CTRL and b == 0]
+  assert drop and all(s == 2 for s in drop)
