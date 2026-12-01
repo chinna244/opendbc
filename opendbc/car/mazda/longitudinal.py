@@ -4,8 +4,6 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-from collections import deque
-
 import numpy as np
 
 from opendbc.car import DT_CTRL, rate_limit
@@ -38,16 +36,6 @@ BREAKAWAY_FRAMES = int(3.0 / DT_CTRL)
 # change a minute (routes 25e-2c1, 4a3fe2b0e8aec968/0000006e).
 LEAD_SHOW_FRAMES = int(0.5 / DT_CTRL)
 LEAD_HIDE_FRAMES = int(1.0 / DT_CTRL)
-# Stop brake match (experiment). At two of 34 engaged stops (routes 1a t=2879.6, 1e t=211.8) the car
-# was still braking ~-1.4 as the wheels stopped while the command had eased to ~-0.7; it then let
-# the brake off, crept ~0.7 s and grabbed with a 2.5-3 m/s2 bump at +1 s. On arriving at a stop the
-# hold asks for no less than the car's own measured braking over the last STOP_MATCH_SAMPLE_FRAMES,
-# capped at STOP_MATCH_MAX, for STOP_MATCH_FRAMES, then eases back at STOP_MATCH_EASE. A stop the
-# car brakes no harder than the command sends exactly what it did before.
-STOP_MATCH_SAMPLE_FRAMES = int(0.25 / DT_CTRL)
-STOP_MATCH_FRAMES = int(1.5 / DT_CTRL)
-STOP_MATCH_MAX = -1.5  # m/s^2
-STOP_MATCH_EASE = 1.0  # m/s^3
 
 
 class LeadIcon:
@@ -181,12 +169,6 @@ class AccelShaper:
     self.kick_lead = True  # a lead shown at the last kick update
     self.kick_light = False  # the current kick started only under the no-lead rules
     self.kick_frames_full = 0  # frames the kick conditions held under the rules a lead shown keeps
-    self.car_accel_hist: deque[float] = deque(maxlen=STOP_MATCH_SAMPLE_FRAMES)  # car's measured accel while rolling
-    self.stop_match: float | None = None  # hold floor matching the car's braking at arrival, None when off
-    self.stop_match_frames = 0
-    self.stop_match_used = False  # this hold already had its match: a re-stop inside it does not arm another
-    self.match_shadow: float | None = None  # the command without the match, the history the shaper continues from
-    self.standstill_last = False
 
   def _update_gear(self, gear_box: int, v_ego: float) -> None:
     if self.upshift_hold_frames > 0:
@@ -340,39 +322,6 @@ class AccelShaper:
       accel = max(accel, last + P.ACCEL_LIFT_LIMIT * DT_CTRL)
     return accel
 
-  def _update_stop_match(self, long_active: bool, standstill: bool, sm: StandstillHold, car_accel: float | None,
-                         plan_accel: float) -> None:
-    """Arm the stop brake match on arrival at a stop, ease it out, and drop it the moment the hold ends.
-    A standstill blip inside the hold keeps it: the match covers exactly the creep it is meant to stop."""
-    arrived = standstill and not self.standstill_last
-    self.standstill_last = standstill
-    hold_ok = long_active and sm.holding and not sm.car_has_hold and not sm.resume_unlatching
-    if not hold_ok:
-      self.stop_match = None
-    if not (long_active and sm.holding):
-      self.stop_match_used = False
-    if self.stop_match is None:
-      if standstill:
-        # Only a plan still asking to stop, and once per hold.
-        if arrived and hold_ok and plan_accel <= 0. and not self.stop_match_used and \
-           len(self.car_accel_hist) == STOP_MATCH_SAMPLE_FRAMES:
-          braking = sum(self.car_accel_hist) / STOP_MATCH_SAMPLE_FRAMES
-          if braking < 0.:
-            self.stop_match = max(braking, STOP_MATCH_MAX)
-            self.stop_match_frames = 0
-            self.stop_match_used = True
-        self.car_accel_hist.clear()  # the next stop needs its own rolling sample
-      elif car_accel is None or not long_active:
-        self.car_accel_hist.clear()  # a gap or an override: no trusted sample for this stop
-      else:
-        self.car_accel_hist.append(car_accel)
-    else:
-      self.stop_match_frames += 1
-      if self.stop_match_frames > STOP_MATCH_FRAMES:
-        self.stop_match += STOP_MATCH_EASE * DT_CTRL
-        if self.stop_match >= 0.:
-          self.stop_match = None
-
   @staticmethod
   def _hold(accel: float, last: float, plan_accel: float, sm: StandstillHold) -> float:
     """The standstill hold's own commands, last of all. last is the command sent the frame before."""
@@ -390,13 +339,8 @@ class AccelShaper:
   def update(self, long_active: bool, plan_accel: float, accel_last: float, sm: StandstillHold,
              standstill: bool, body_hold: bool, v_ego: float, gear_box: int = 0, a_ego: float = 0.,
              lead_visible: bool = True, gas_pressed: bool = False, long_engaged: bool = False,
-             steer_angle: float = 0., v_set: float = 0., car_accel: float | None = None) -> float:
+             steer_angle: float = 0., v_set: float = 0.) -> float:
     self._update_gear(gear_box, v_ego)
-    self._update_stop_match(long_active, standstill, sm, car_accel, plan_accel)
-    if self.match_shadow is not None:
-      # Everything below runs on the command it would have sent without the match, so the match only ever
-      # floors the output and ends on exactly the old command, whatever ends it.
-      accel_last = self.match_shadow
     if not long_active:
       self.launch = False  # the driver's own pull-away, or one they took over
     elif standstill or (v_ego < CarControllerParams.LAUNCH_ROLL_SPEED and plan_accel >= 0. and
@@ -458,9 +402,4 @@ class AccelShaper:
       # without the handover climb would have sent.
       baseline = self._hold(baseline, self.baseline, plan_accel, sm)
     self.baseline = baseline
-    self.match_shadow = None
-    if long_active and self.stop_match is not None and accel > self.stop_match:
-      # Never ask for less brake than the car was doing as it stopped (stop brake match).
-      self.match_shadow = accel
-      accel = self.stop_match
     return accel

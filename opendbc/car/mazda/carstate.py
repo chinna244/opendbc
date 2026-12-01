@@ -25,11 +25,6 @@ MAIN_CAN_WITNESSES = {"PEDALS": ("ACC_ACTIVE", round(0.2 / DT_CTRL)), "ENGINE_DA
 HOLD_STATE_HOLDING = 3
 
 
-# BRAKE VEHICLE_ACC_X counts as stale after this many frames without a new value.
-CAR_ACCEL_FRESH_FRAMES = round(0.1 / DT_CTRL)
-CAR_ACCEL_PLAUSIBLE = 10.  # m/s^2
-
-
 def body_holds(pt) -> bool:
   """Whether the body ECU owns the standstill hold, from the powertrain parser's values. The body
   takes the hold whether or not Auto Hold is on, and EPB.HOLD_STATE is what stock MRCC relaxes on.
@@ -126,9 +121,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.fsc_settled_frames = 0
     # The body ECU owns the standstill brake hold.
     self.body_hold = False
-    # The car's own measured longitudinal accel (BRAKE VEHICLE_ACC_X), None while stale or implausible.
-    self.car_accel: float | None = None
-    self.car_accel_stale_frames = CAR_ACCEL_FRESH_FRAMES
 
   @property
   def fsc_settled(self) -> bool:
@@ -220,11 +212,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # Gear engaged in the box: 1-6 forward, 0 P, 14 R, 15 mid-shift.
     self.gear_box = int(cp.vl["GEAR"]["GEAR_BOX"])
     self.body_hold = body_holds(cp.vl)
-    car_accel = cp.vl_all["BRAKE"]["VEHICLE_ACC_X"]
-    self.car_accel_stale_frames = 0 if len(car_accel) > 0 else min(self.car_accel_stale_frames + 1, CAR_ACCEL_FRESH_FRAMES)
-    accel_x = cp.vl["BRAKE"]["VEHICLE_ACC_X"]
-    fresh = self.car_accel_stale_frames < CAR_ACCEL_FRESH_FRAMES
-    self.car_accel = accel_x if fresh and abs(accel_x) <= CAR_ACCEL_PLAUSIBLE else None
     self.hud_fitted = cp.vl["CLUSTER_DISPLAY"]["HUD_TYPE"] != 0
 
     ret.genericToggle = bool(cp.vl["BLINK_INFO"]["HIGH_BEAMS"])
@@ -465,8 +452,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       ("EPB", float("nan")),
       # Only cars with the navigation SD card send the map speed limit.
       ("NAV_SPEED_LIMIT", float("nan")),
-      # Read only for the stop hold's brake match, which falls back without it; never gates canValid.
-      ("BRAKE", float("nan")),
       # A missing frame reads as no head-up display, so it never gates canValid.
       ("CLUSTER_DISPLAY", float("nan")),
     ]
