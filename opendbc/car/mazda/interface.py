@@ -3,6 +3,7 @@ from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarInterfaceBase
+from opendbc.car.mazda.auto_hold import BUTTON_ADDR, BUTTON_BUS, STATUS_ADDR
 from opendbc.car.mazda.can_filter import FACTORY_CRUISE, FACTORY_CRUISE_ADDRS, FILTER_BUS, FILTER_STATE_ADDR
 from opendbc.car.mazda.carcontroller import CarController
 from opendbc.car.mazda.carstate import CarState
@@ -124,11 +125,16 @@ class CarInterface(CarInterfaceBase):
     if can_packets and not isinstance(can_packets[0], (list, tuple)):
       can_packets = [can_packets]
     raw, received = self.CS.cam_laneinfo_raw, False
+    button_received = False
     filter_state, filter_received, filter_events = self.CS.can_filter_state, False, []
     for _t, frames in can_packets:
       for addr, dat, src in frames:
         if addr == 0x440 and src == 2 and len(dat) == 8:
           raw, received = bytes(dat), True
+        elif addr == BUTTON_ADDR and src == BUTTON_BUS and len(dat) == 8:
+          self.CS.auto_hold_button_raw, button_received = bytes(dat), True
+        elif addr == STATUS_ADDR and src == BUTTON_BUS and len(dat) == 8:
+          self.CS.epb_raw = bytes(dat)
         elif addr == FILTER_STATE_ADDR and src == FILTER_BUS and len(dat) == 8:
           filter_state, filter_received = dat[7], True
           filter_events.append(filter_state)
@@ -136,6 +142,7 @@ class CarInterface(CarInterfaceBase):
           filter_events.append(FACTORY_CRUISE)
     self.CS.cam_laneinfo_raw = raw
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
+    self.CS.auto_hold_button_age = 0 if button_received else self.CS.auto_hold_button_age + 1
     self.CS.can_filter_state = filter_state
     self.CS.can_filter_age = 0 if filter_received else self.CS.can_filter_age + 1
     if self.CC.can_filter is not None:

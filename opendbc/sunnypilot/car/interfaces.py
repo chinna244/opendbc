@@ -229,3 +229,7 @@ def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
       # The G46L never publishes them and stays vision-only.
       if not CP.flags & MazdaFlags.G46L_RADAR:
         CP.radarUnavailable = False
+    # Pressing Auto Hold is tested on the CX-5 2022 only.
+    if int(params_dict.get("MazdaAutoHold", 0)) == 1 and CP.carFingerprint == MAZDA_CAR.MAZDA_CX5_2022:
+      CP_SP.flags |= MazdaFlagsSP.AUTO_HOLD.value
+      CP_SP.safetyParam |= MazdaSafetyFlagsSP.AUTO_HOLD

@@ -372,6 +372,13 @@ typedef struct {
   uint32_t mazda_main_off_samples;    // PEDALS samples with both cruise bits low
   uint32_t mazda_cam_press_ts;        // camera-only TJA press-off: last press sent
   uint32_t mazda_cam_press_count;     // presses in the current burst
+  uint8_t mazda_auto_hold_btn[8];     // the car's last 0x203, which a press must continue
+  bool mazda_auto_hold_btn_seen;
+  uint32_t mazda_auto_hold_btn_ts;
+  uint32_t mazda_auto_hold_tx_ts;     // the last press frame sent
+  uint32_t mazda_auto_hold_count;     // frames sent in the current press
+  bool mazda_auto_hold_off;           // 0x79 reports Auto Hold off
+  uint32_t mazda_auto_hold_status_ts;
 } SafetyState;
 
 typedef struct {
@@ -444,6 +451,7 @@ typedef struct {
   bool mazda_longitudinal;
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
+  bool mazda_auto_hold;  // the Auto Hold press (0x203) may be sent
 } SafetySetup;
 
 typedef struct {

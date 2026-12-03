@@ -17,6 +17,8 @@
 #define MAZDA_PARAM_SP_TJA_BUTTON 1U
 // sunnypilot safety param: a Smart CAN Filter keeps the radar online under alpha long
 #define MAZDA_PARAM_SP_CAN_FILTER 2U
+// Auto Hold may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
+#define MAZDA_PARAM_SP_AUTO_HOLD 4U
 #define MAZDA_RADAR_STATIC  0x499U
 #define MAZDA_RADAR_TRACK_1 0x361U
 #define MAZDA_RADAR_TRACK_2 0x362U
@@ -30,6 +32,10 @@
 #define MAZDA_PEDALS        0x165U
 // Smart CAN Filter control: magic, subcommand 0x2e (FILTER_CTRL)
 #define MAZDA_CAN_FILTER_CTRL 0x2A0U
+// The Auto Hold button and parking brake switch, from the car.
+#define MAZDA_AUTO_HOLD_BTN 0x203U
+// The parking brake and Auto Hold status, from the car.
+#define MAZDA_EPB           0x79U
 
 // CAN bus numbers
 #define MAZDA_MAIN 0
@@ -50,6 +56,11 @@
 #define MAZDA_CAM_PRESS_MIN_US 900000U
 #define MAZDA_CAM_PRESS_MAX 4U
 #define MAZDA_CAM_PRESS_QUIET_US 5000000U
+// Frames allowed in one Auto Hold press, the quiet time before the next press, and how old the real button
+// frame and the status may be.
+#define MAZDA_AUTO_HOLD_MAX_FRAMES 12U
+#define MAZDA_AUTO_HOLD_QUIET_US 2000000U
+#define MAZDA_AUTO_HOLD_FRESH_US 50000U
 
 static bool mazda_mrcc_off_msg_valid(const CANPacket_t *msg) {
   // Exact active-low MRCC master tap. CTR occupies the variable bits in byte 3;
@@ -67,6 +78,25 @@ static bool mazda_cam_tja_press_msg_valid(const CANPacket_t *msg) {
          (msg->data[1] == 0x09U) && (msg->data[2] == 0xffU) &&
          ((msg->data[3] & 0xc3U) == 0xc0U) && (msg->data[4] == 0x00U) &&
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
+}
+
+static bool mazda_auto_hold_press_msg_valid(const CANPacket_t *msg) {
+  // The car's last 0x203 with only the Auto Hold bit set (byte 3 bit 0), its counter one ahead and its
+  // checksum to match. The parking brake switch bits (byte 6 bits 6-7) must be clear, so this can
+  // never apply or release the parking brake, and the driver's own press is never extended.
+  const uint8_t *last = safety.mazda_auto_hold_btn;
+  bool valid = safety.mazda_auto_hold_btn_seen && (GET_LEN(msg) == 8U) &&
+               ((last[3] & 0x1U) == 0U) && ((last[6] & 0xc0U) == 0U);
+  for (int i = 0; i < 8; i++) {
+    if ((i != 3) && (i != 4) && (i != 5)) {
+      valid = valid && (msg->data[i] == last[i]);
+    }
+  }
+  uint32_t last_ctr = (uint32_t)last[4] >> 4;
+  uint32_t ctr = (last_ctr + 1U) & 0xfU;
+  uint32_t chk = ((uint32_t)last[5] + last_ctr + 0xffU - ctr) & 0xffU;
+  valid = valid && (msg->data[3] == (last[3] | 0x1U)) && (msg->data[4] == ((ctr << 4) | (last[4] & 0xfU))) && (msg->data[5] == chk);
+  return valid;
 }
 
 // Replaced-radar frames must be one of the stock captures (mazdacan.py): every byte pinned, and on
@@ -108,6 +138,19 @@ static bool mazda_radar_capture_msg_valid(const CANPacket_t *msg) {
 
 // track msgs coming from OP so that we know what CAM msgs to drop and what to forward
 static void mazda_rx_hook(const CANPacket_t *msg) {
+  // Both reach this hook only with MAZDA_PARAM_SP_AUTO_HOLD.
+  if (msg_matches(msg, MAZDA_AUTO_HOLD_BTN, MAZDA_MAIN)) {
+    for (int i = 0; i < 8; i++) {
+      safety.mazda_auto_hold_btn[i] = msg->data[i];
+    }
+    safety.mazda_auto_hold_btn_seen = true;
+    safety.mazda_auto_hold_btn_ts = safety_ts;
+  }
+  if (msg_matches(msg, MAZDA_EPB, MAZDA_MAIN)) {
+    safety.mazda_auto_hold_off = (msg->data[3] & 0xc0U) == 0U;
+    safety.mazda_auto_hold_status_ts = safety_ts;
+  }
+
   if (msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
     // sample speed: scale by 0.01 to get kph
     uint32_t speed = GET_BYTES_BE(msg, 2, 2);
@@ -327,6 +370,23 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  if (msg_matches(msg, MAZDA_AUTO_HOLD_BTN, MAZDA_MAIN)) {
+    // The button toggles: only while the car reports Auto Hold off, so a press does not end a
+    // reported hold, and in short presses with a quiet time between them.
+    bool fresh = (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_btn_ts) < MAZDA_AUTO_HOLD_FRESH_US) &&
+                 (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_status_ts) < MAZDA_AUTO_HOLD_FRESH_US);
+    if (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_tx_ts) >= MAZDA_AUTO_HOLD_QUIET_US) {
+      safety.mazda_auto_hold_count = 0U;
+    }
+    if (safety_setup.mazda_auto_hold && safety.mazda_auto_hold_off && fresh && mazda_auto_hold_press_msg_valid(msg) &&
+        (safety.mazda_auto_hold_count < MAZDA_AUTO_HOLD_MAX_FRAMES)) {
+      safety.mazda_auto_hold_count += 1U;
+      safety.mazda_auto_hold_tx_ts = safety_ts;
+    } else {
+      tx = false;
+    }
+  }
+
   // cruise buttons check
   if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
     // Permit resume only while controlling and cancel only while not controlling.
@@ -390,6 +450,7 @@ static safety_config mazda_init(uint16_t param) {
     {MAZDA_LKAS, 0, 8, .check_relay = true, .disable_static_blocking = true},
     {MAZDA_CRZ_BTNS, 0, 8, .check_relay = false},
     {MAZDA_LKAS_HUD, 0, 8, .check_relay = true, .disable_static_blocking = true},
+    {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false},
     {MAZDA_CRZ_BTNS, MAZDA_CAM, 8, .check_relay = false},
   };
 
@@ -399,6 +460,7 @@ static safety_config mazda_init(uint16_t param) {
     {MAZDA_LKAS, 0, 8, .check_relay = true, .disable_static_blocking = true},
     {MAZDA_CRZ_BTNS, 0, 8, .check_relay = false},
     {MAZDA_LKAS_HUD, 0, 8, .check_relay = true, .disable_static_blocking = true},
+    {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false},
     {MAZDA_CRZ_INFO, 0, 8, .check_relay = false},
     {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false},
     {MAZDA_RADAR_STATIC, 0, 8, .check_relay = false},
@@ -427,6 +489,7 @@ static safety_config mazda_init(uint16_t param) {
     {MAZDA_LKAS, 0, 8, .check_relay = true, .disable_static_blocking = true},
     {MAZDA_CRZ_BTNS, 0, 8, .check_relay = false},
     {MAZDA_LKAS_HUD, 0, 8, .check_relay = true, .disable_static_blocking = true},
+    {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false},
     {MAZDA_CRZ_INFO, 0, 8, .check_relay = false},
     {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false},
     {MAZDA_CAN_FILTER_CTRL, 0, 8, .check_relay = false},
@@ -451,7 +514,30 @@ static safety_config mazda_init(uint16_t param) {
     {.msg = {{MAZDA_PEDALS,       0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
   };
 
+  // With the Auto Hold press declared, the button frame it continues and the status are checked too.
+#define MAZDA_AUTO_HOLD_RX_CHECKS \
+    {.msg = {{MAZDA_AUTO_HOLD_BTN, 0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+    {.msg = {{MAZDA_EPB,           0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+
+  static const RxCheck mazda_auto_hold_rx_checks[] = {
+    {.msg = {{MAZDA_CRZ_CTRL,     0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_CRZ_BTNS,     0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_STEER_TORQUE, 0, 8, 83U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_ENGINE_DATA,  0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_PEDALS,       0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    MAZDA_AUTO_HOLD_RX_CHECKS
+  };
+
+  static const RxCheck mazda_long_auto_hold_rx_checks[] = {
+    {.msg = {{MAZDA_CRZ_BTNS,     0, 8, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_STEER_TORQUE, 0, 8, 83U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_ENGINE_DATA,  0, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    {.msg = {{MAZDA_PEDALS,       0, 8, 50U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},
+    MAZDA_AUTO_HOLD_RX_CHECKS
+  };
+
   safety_setup.mazda_longitudinal = GET_FLAG(param, MAZDA_PARAM_LONGITUDINAL);
+  safety_setup.mazda_auto_hold = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_AUTO_HOLD);
   safety_setup.mazda_eps_hw = GET_FLAG(param, MAZDA_PARAM_EPS_HW);
   safety_setup.mazda_tja_button = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_TJA_BUTTON);
   // Alpha long through the Smart CAN Filter instead of the radar's UDS takeover.
@@ -464,6 +550,13 @@ static safety_config mazda_init(uint16_t param) {
     ret = BUILD_SAFETY_CFG(mazda_long_rx_checks, MAZDA_LONG_TX_MSGS);
   } else {
     ret = BUILD_SAFETY_CFG(mazda_rx_checks, MAZDA_TX_MSGS);
+  }
+  if (safety_setup.mazda_auto_hold) {
+    if (safety_setup.mazda_longitudinal) {
+      SET_RX_CHECKS(mazda_long_auto_hold_rx_checks, ret);
+    } else {
+      SET_RX_CHECKS(mazda_auto_hold_rx_checks, ret);
+    }
   }
   return ret;
 }

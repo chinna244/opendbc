@@ -121,6 +121,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.fsc_settled_frames = 0
     # The body ECU owns the standstill brake hold.
     self.body_hold = False
+    # The last Auto Hold button (0x203) and EPB (0x79) frames, latched by CarInterface.update (auto_hold.py).
+    self.auto_hold_button_raw: bytes | None = None
+    self.auto_hold_button_age = 0
+    self.epb_raw: bytes | None = None
 
   @property
   def fsc_settled(self) -> bool:

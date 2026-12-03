@@ -7,6 +7,7 @@ from opendbc.car import Bus, DT_CTRL, structs
 from opendbc.car.lateral import apply_driver_steer_torque_limits
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.mazda import mazdacan
+from opendbc.car.mazda.auto_hold import AutoHoldPress
 from opendbc.car.mazda.can_filter import CanFilterSession
 from opendbc.car.mazda.longitudinal import AccelShaper, LeadIcon, StandstillHold
 from opendbc.car.mazda.radar_session import RadarSessionManager, RadarSessionState
@@ -123,6 +124,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.radar_session = RadarSessionManager()
     # The Smart CAN Filter keeps the radar online in place of the UDS takeover (MazdaFlagsSP.CAN_FILTER).
     self.can_filter = CanFilterSession() if CP_SP.flags & MazdaFlagsSP.CAN_FILTER else None
+    self.auto_hold = AutoHoldPress() if CP_SP.flags & MazdaFlagsSP.AUTO_HOLD else None
     self.cruise_requested = False  # latched for the drive on the first SET/RES press
     # nothing asked for yet: no "remain parked" banner before the first controls frame either
     self.radar_session.status = StockEcuState.PARK_TO_TAKE_OVER
@@ -211,6 +213,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     can_sends.extend(self.update_mrcc_cleanup(CC, CC_SP, CS, self.radar_session.handback_active))
     can_sends.extend(self.update_camera_tja(CC, CS))
+
+    if self.auto_hold is not None:
+      can_sends.extend(self.auto_hold.update(CS))
 
     self.apply_torque_last = apply_torque
 

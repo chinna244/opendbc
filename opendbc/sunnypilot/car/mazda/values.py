@@ -14,6 +14,8 @@ class MazdaSafetyFlagsSP:
   TJA_BUTTON = 1
   # The Smart CAN Filter: FILTER_CTRL (0x2A0) may go out, the UDS takeover and synthetic radar frames may not.
   CAN_FILTER = 2
+  # Auto Hold's button (0x203) may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
+  AUTO_HOLD = 4
 
 
 class MazdaFlagsSP(IntFlag):
@@ -27,3 +29,5 @@ class MazdaFlagsSP(IntFlag):
   # A Smart CAN Filter sits between the radar and the car, declared by the driver: under alpha long it keeps
   # the radar online in place of the UDS takeover (opendbc/car/mazda/can_filter.py).
   CAN_FILTER = 4
+  # Turn Auto Hold on once per ignition, so ignition off sets the parking brake (opendbc/car/mazda/auto_hold.py).
+  AUTO_HOLD = 8
