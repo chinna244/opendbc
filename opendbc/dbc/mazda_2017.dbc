@@ -421,6 +421,7 @@ BO_ 157 CRZ_BTNS: 8 XXX
  SG_ SET_P_INV : 21|1@0+ (1,0) [0|1] "" XXX
  SG_ CAN_OFF_INV : 17|1@0+ (1,0) [0|1] "" XXX
  SG_ CAN_OFF : 0|1@0+ (1,0) [0|1] "" XXX
+ SG_ CANCEL : 1|1@0+ (1,0) [0|1] "" XXX
  SG_ SET_M_INV : 22|1@0+ (1,0) [0|1] "" XXX
  SG_ SET_M : 5|1@0+ (1,0) [0|1] "" XXX
  SG_ SET_P : 4|1@0+ (1,0) [0|1] "" XXX
@@ -821,6 +822,7 @@ CM_ SG_ 1045 ABS_MALFUNCTION "off: 0, solid: 1, slow blink: 2, fast blink: 3";
 CM_ SG_ 120 VEHICLE_ACC_X "Vehicle acceleration of X-axis wrt. NED frame.";
 CM_ SG_ 120 VEHICLE_ACC_Y "Vehicle acceleration of Y-axis wrt. NED frame.";
 CM_ SG_ 157 CAN_OFF "Disengage Cruise if enabled, if already disabled  TURN it OFF ";
+CM_ SG_ 157 CANCEL "Wheel cancel press on this car (bit 1); BIT2 is its inverse, cleared while pressed";
 CM_ SG_ 552 MORE_GEAR "";
 CM_ SG_ 552 GEAR "0 Shifting, 1 P, 2 R, 3 N, 4 D";
 CM_ SG_ 552 GEAR_BOX "0 P, 14 R, 1 though 6 D for speeds, 15 Shift";

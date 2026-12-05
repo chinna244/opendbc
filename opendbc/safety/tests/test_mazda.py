@@ -293,6 +293,22 @@ class TestMazdaLongitudinalSafety(TestMazdaEpsSafety, common.LongitudinalAccelSa
     self._rx(self._pcm_status_msg(True))
     self.assertFalse(self.safety.get_controls_allowed())
 
+  def test_wheel_cancel_button_exits_controls(self):
+    # the wheel's cancel press: CANCEL (bit 1) set and its inverse BIT2 (bit 18) cleared
+    for bit2, exits in ((0, True), (1, False)):
+      self._press_set()
+      self._rx(self._pcm_status_msg(True))
+      self.assertTrue(self.safety.get_controls_allowed())
+      self._rx(self.packer.make_can_msg_safety("CRZ_BTNS", 0, {"CANCEL": 1, "BIT2": bit2, "BIT1": 1}))
+      self.assertEqual(self.safety.get_controls_allowed(), not exits)
+      self._rx(self._pcm_status_msg(False))
+
+  def test_wheel_cancel_frame_is_not_a_cancel_tx(self):
+    # openpilot's cancel stays CAN_OFF only: a CANCEL frame gets no cancel authorization
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self.packer.make_can_msg_safety("CRZ_BTNS", 0, {"CANCEL": 1, "BIT2": 0, "BIT1": 1})))
+    self.assertTrue(self._tx(self._button_msg(cancel=True)))
+
   def test_camera_bus_accel_actuation_limits(self):
     # the synthetic radar frames are duplicated onto the camera bus; same limits apply there
     for accel in (self.MIN_ACCEL - 1, self.MIN_ACCEL, self.INACTIVE_ACCEL, self.MAX_ACCEL, self.MAX_ACCEL + 1):

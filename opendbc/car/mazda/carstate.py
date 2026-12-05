@@ -88,6 +88,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.accel_button = 0
     self.decel_button = 0
     self.cancel_button = 0
+    self.can_off_button = 0
     self.resume_button = 0
     self.main_button = 0
 
@@ -417,7 +418,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     prev_distance_button = self.distance_button
     prev_accel_button = self.accel_button
     prev_decel_button = self.decel_button
-    prev_cancel_button = self.cancel_button
+    prev_can_off_button = self.can_off_button
     prev_resume_button = self.resume_button
     prev_main_button = self.main_button
     self.distance_button = btns["DISTANCE_LESS"]
@@ -425,8 +426,13 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # SET_P is the wheel's increase button; RES is a distinct resume button.
     self.accel_button = btns["SET_P"]
     self.decel_button = btns["SET_M"]
-    # Publish CAN_OFF so ICBM does not transmit over a physical cancel press.
-    self.cancel_button = btns["CAN_OFF"]
+    # The wheel's cancel press sets CANCEL (bit 1) and clears its inverse BIT2; CAN_OFF (bit 0) is the
+    # cancel openpilot sends. Both feed cancel_button so ICBM does not transmit over a physical cancel press,
+    # but only CAN_OFF makes a cancel button event: the wheel press disengages through PEDALS ACC_ACTIVE, and
+    # an event would add MADS' "Manual Speed Control Required" banner to every wheel cancel.
+    self.can_off_button = btns["CAN_OFF"]
+    wheel_cancel = btns["CANCEL"] == 1 and btns["BIT2"] == 0
+    self.cancel_button = int(self.can_off_button == 1 or wheel_cancel)
     self.resume_button = btns["RES"]
     # The MRCC main button sets MODE_X, MODE_Y or both (main-on and the KE's main-off).
     self.main_button = int(btns["MODE_X"] == 1 or btns["MODE_Y"] == 1)
@@ -436,7 +442,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       *create_button_events(self.distance_button, prev_distance_button, {1: ButtonType.gapAdjustCruise}),
       *create_button_events(self.accel_button, prev_accel_button, {1: ButtonType.accelCruise}),
       *create_button_events(self.decel_button, prev_decel_button, {1: ButtonType.decelCruise}),
-      *create_button_events(self.cancel_button, prev_cancel_button, {1: ButtonType.cancel}),
+      *create_button_events(self.can_off_button, prev_can_off_button, {1: ButtonType.cancel}),
       *create_button_events(self.resume_button, prev_resume_button, {1: ButtonType.resumeCruise}),
       *create_button_events(self.main_button, prev_main_button, {1: ButtonType.mainCruise}),
       # A held press of this button must freeze ICBM through the cruise button timers in the openpilot tree.

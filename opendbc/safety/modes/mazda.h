@@ -184,8 +184,10 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
   }
 
   if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN) && safety_setup.mazda_longitudinal) {
-    // A physical cancel press always exits controls.
-    if (GET_BIT(msg, 0U)) {
+    // A physical cancel press always exits controls: CAN_OFF (bit 0), or the wheel's CANCEL (bit 1) with its
+    // inverse (bit 18) cleared.
+    const bool wheel_cancel = GET_BIT(msg, 1U) && !GET_BIT(msg, 18U);
+    if (GET_BIT(msg, 0U) || wheel_cancel) {
       exit_controls();
     }
     // Record SET/RES intent for the engagement qualifier below.
