@@ -169,6 +169,7 @@ class AccelShaper:
     self.kick_lead = True  # a lead shown at the last kick update
     self.kick_light = False  # the current kick started only under the no-lead rules
     self.kick_frames_full = 0  # frames the kick conditions held under the rules a lead shown keeps
+    self.sixth_lead_frames = 0  # frames 6th's cap has held back the no-lead ask with a lead shown
 
   def _update_gear(self, gear_box: int, v_ego: float) -> None:
     if self.upshift_hold_frames > 0:
@@ -225,7 +226,6 @@ class AccelShaper:
                    lead_visible: bool = True) -> None:
     P = CarControllerParams
     self.kick_lead = lead_visible
-    sixth_ask = P.KICK_SIXTH_ASK if lead_visible else P.KICK_SIXTH_ASK_NO_LEAD
     cap = self._gear_cap(self.gear, v_ego)
     # only where dropping a gear gives a real push over this gear's cap
     holding = cap is not None and self.gear >= 4 and self._kick_push(self.gear, v_ego) >= cap + P.KICK_MARGIN
@@ -233,6 +233,12 @@ class AccelShaper:
     # after an upshift only an ask far over the cap kicks: an on-ramp, not a hunt; never right after a kick's own
     # drop and return, which would loop it
     cooling = self.kick_cooldown > 0 and (self.kick_cooldown_firm or cap is None or plan_accel < cap + P.KICK_COOLDOWN_BYPASS)
+    # behind a lead, 6th takes the no-lead ask once it has held that long without a break (a lead pulling away)
+    sustained = long_active and lead_visible and self.gear == 6 and holding and catching_up and not cooling and \
+                not self.kick_from and plan_accel >= P.KICK_SIXTH_ASK_NO_LEAD
+    self.sixth_lead_frames = self.sixth_lead_frames + 1 if sustained else 0
+    lead_sustained = P.KICK_SIXTH_LEAD_FRAMES > 0 and self.sixth_lead_frames >= P.KICK_SIXTH_LEAD_FRAMES
+    sixth_ask = P.KICK_SIXTH_ASK_NO_LEAD if not lead_visible or lead_sustained else P.KICK_SIXTH_ASK
     # the count under the rules a lead shown keeps: the full 6th ask and the full cooldown
     full_rules = long_active and holding and not cooling and catching_up and plan_accel >= cap + P.KICK_MARGIN and \
                  not (self.gear == 6 and plan_accel < P.KICK_SIXTH_ASK)
@@ -259,7 +265,8 @@ class AccelShaper:
       self.kick_frames += 1
       if self.kick_frames >= P.KICK_FRAMES:
         self.kick_from, self.kick_frames, self.kick_dropped = self.gear, 0, False
-        self.kick_light = self.kick_frames_full < P.KICK_FRAMES
+        # a kick the sustained lead ask started was made with the lead shown: it is not a no-lead (light) kick
+        self.kick_light = self.kick_frames_full < P.KICK_FRAMES and not lead_sustained
 
   def _update_handover(self, long_engaged: bool, long_active: bool, standstill: bool, v_ego: float, a_ego: float,
                        lead_visible: bool, gas_pressed: bool, plan_accel: float) -> bool:
@@ -299,6 +306,9 @@ class AccelShaper:
       # Shape positive commands to stock MRCC's ceiling and build rate at this speed.
       ceiling_v = P.LAUNCH_CEILING_V if self.launch and self.straight else P.ACCEL_CEILING_V
       ceiling = float(np.interp(v_ego, P.ACCEL_CEILING_BP, ceiling_v))
+      if 1 <= self.gear <= P.LOW_GEAR_MAX and not self.shifting:
+        # 1st and 2nd take a firmer rolling pull-away: no push there dropped a gear (none while the shift out runs)
+        ceiling = max(ceiling, float(np.interp(v_ego, P.LOW_GEAR_CEILING_BP, P.LOW_GEAR_CEILING_V)))
       if self.upshift_hold_frames > 0:
         # Just upshifted at low speed: ask for what the new gear can give without kicking back down.
         ceiling = min(ceiling, P.UPSHIFT_HOLD_ACCEL)

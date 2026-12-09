@@ -144,6 +144,15 @@ class CarControllerParams:
   # 00000014); the wire met the plan 68% of the time there, about 78% with this.
   # Raised 0.15 with ACCEL_CEILING_V, except at a standstill, where stock's own command tops out at 1.5.
   LAUNCH_CEILING_V = [1.5, 1.65, 1.5, 1.3, 1.1, 1.0, 0.85, 0.8, 0.75, 0.6, 0.55]  # m/s2
+  # In 1st and 2nd the ceiling is at least LOW_GEAR_CEILING_V: rolling pull-aways at 10-20 mph (behind a lead pulling
+  # away, or none) asked 1.25 from the model and got 0.89 under the 1.15-1.25 stock-speed ceiling (all drives from
+  # 2026-11-25, 11.6 h engaged: 109 s cut at 10-20 mph, 41% of it in 2nd). Only the low gears: in 3rd at 13-18 mph
+  # pushes of 0.96-1.26 dropped it to 2nd 6 times, while no push in 1st or 2nd dropped a gear. 1.4 is this driver's own
+  # pull-aways (p90 1.2-1.45 at 0-15 mph) and under stock's p99 (1.45-1.75 at 4-9 m/s). It meets ACCEL_CEILING_V by
+  # 11 m/s (25 mph), where 2nd ends. Leaving 2nd, the ceiling falls back at the lift rate.
+  LOW_GEAR_CEILING_BP = [4., 5.5, 9., 11.]  # m/s
+  LOW_GEAR_CEILING_V = [1.35, 1.4, 1.4, 1.0]  # m/s2
+  LOW_GEAR_MAX = 2
   LAUNCH_SPEED = 9.  # m/s, 20 mph
   LAUNCH_ROLL_SPEED = 4.47  # m/s, 10 mph
   LAUNCH_STEER_MAX = 30.  # deg
@@ -224,6 +233,13 @@ class CarControllerParams:
   # kicks, both route 00000089, neither easing within 3 s; none added on route 00000086. At 0.40 it was 5 more, 3
   # easing within 3 s.
   KICK_SIXTH_ASK_NO_LEAD = 0.45  # m/s2
+  # With a lead shown, 6th takes KICK_SIXTH_ASK_NO_LEAD once the plan has asked that much, against the cap and under the
+  # set speed, for KICK_SIXTH_LEAD_FRAMES without a break (0 turns it off): a lead pulling away, not a passing ask.
+  # Route 0000001c t=3984: 32 s at 65 mph behind a lead going 47 -> 112 m, the plan asking 0.47 against 6th's 0.2.
+  # Replay of all drives from 2026-11-25 (11.6 h engaged, 872 segments): 14 more kicks from 6th, all behind a lead
+  # but one, 3 (21%) with the ask easing within 3 s (the kicks already made: 11%; the original kick tuning took 24-30%);
+  # none on route 00000086. At 3 s: 11 more, 4 easing; at 4 s: 7 more, 3 easing.
+  KICK_SIXTH_LEAD_FRAMES = int(2.0 / DT_CTRL)
   KICK_DEFICIT = 2.2  # m/s, 5 mph under the set speed
   KICK_SET_SPEED_MAX = 69.  # m/s; over this the set speed is unset (255 km/h)
   KICK_ACCEL = {6: 0.4, 5: FOURTH_GEAR_ACCEL}  # m/s2 by the gear kicked from; from 4th, the ceiling

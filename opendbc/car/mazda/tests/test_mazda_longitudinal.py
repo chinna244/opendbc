@@ -820,6 +820,48 @@ def test_upshift_hold_ends_on_a_downshift_and_never_holds_braking(cc, cs):
   assert cc.accel_last == pytest.approx(-1.5, abs=1e-6)
 
 
+def rolling_push(cc, cs, gear, v_ego, accel=1.8, t=3.0):
+  for _ in range(seconds(t)):
+    step_long(cc, cs, accel=accel, cruise_engaged=True, v_ego=v_ego, gear_box=gear)
+
+
+@pytest.mark.parametrize("gear", [1, 2])
+def test_a_rolling_pull_away_in_1st_or_2nd_takes_the_low_gear_ceiling(cc, cs, gear):
+  # 10-20 mph pull-aways: the model asked 1.25 and got 0.89 under the stock-speed ceiling; no 1st/2nd push dropped a gear
+  P = CarControllerParams
+  v = 6.7  # 15 mph, rolling: no launch
+  rolling_push(cc, cs, gear, v)
+  assert not cc.accel_shaper.launch
+  low = float(np.interp(v, P.LOW_GEAR_CEILING_BP, P.LOW_GEAR_CEILING_V))
+  assert low > float(np.interp(v, P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V))
+  assert cc.accel_last == pytest.approx(low, abs=1e-6)
+
+
+@pytest.mark.parametrize("gear", [3, 0])
+def test_3rd_or_an_unknown_gear_keeps_the_stock_speed_ceiling(cc, cs, gear):
+  # route pushes of 0.96-1.26 in 3rd at 13-18 mph dropped it to 2nd
+  P = CarControllerParams
+  rolling_push(cc, cs, gear, 6.7)
+  assert cc.accel_last == pytest.approx(float(np.interp(6.7, P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V)), abs=1e-6)
+
+
+def test_the_low_gear_ceiling_meets_the_stock_ceiling_by_25_mph(cc, cs):
+  P = CarControllerParams
+  rolling_push(cc, cs, 2, P.LOW_GEAR_CEILING_BP[-1])
+  assert cc.accel_last == pytest.approx(float(np.interp(P.LOW_GEAR_CEILING_BP[-1], P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V)), abs=1e-6)
+
+
+def test_leaving_2nd_the_ceiling_falls_back_at_the_lift_rate(cc, cs):
+  P = CarControllerParams
+  v = 6.7
+  rolling_push(cc, cs, 2, v)
+  top = cc.accel_last
+  step_long(cc, cs, accel=1.8, cruise_engaged=True, v_ego=v, gear_box=15)  # mid-shift: no low-gear push
+  assert cc.accel_last == pytest.approx(top + P.ACCEL_LIFT_LIMIT * DT_CTRL, abs=1e-6)
+  rolling_push(cc, cs, 3, v, t=1.0)
+  assert cc.accel_last == pytest.approx(float(np.interp(v, P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V)), abs=1e-6)
+
+
 @pytest.mark.parametrize("gear, v_ego, capped", [
   (4, 11.5, True),    # route 00000167: settled in 4th at 26 mph, 0.79 kicked it down to 3rd
   (4, 9.0, True),
@@ -972,10 +1014,18 @@ def test_no_kick_for_an_ask_just_over_the_cap(cc, cs):
   assert cc.accel_shaper.kick_from == 0
 
 
+def lead_asks_that_come_and_go(cc, cs, ask, v_ego, v_set):
+  # route 00000086: behind a lead the asks under 0.55 eased within a few seconds; each held just under the sustained time
+  P = CarControllerParams
+  for _ in range(5):
+    drive(cc, cs, P.KICK_SIXTH_LEAD_FRAMES - 1, ask, 6, v_ego, v_set, lead_visible=True)
+    drive(cc, cs, seconds(0.5), 0.3, 6, v_ego, v_set, lead_visible=True)
+
+
 def test_no_kick_from_6th_for_an_ask_under_the_6th_ask(cc, cs):
   # route 00000086 t=515 and t=613: 6th kicks behind a lead on asks of 0.51 and 0.42
   P = CarControllerParams
-  drive(cc, cs, seconds(10.0), P.KICK_SIXTH_ASK - 0.01, 6, 20., 26.)
+  lead_asks_that_come_and_go(cc, cs, P.KICK_SIXTH_ASK - 0.01, 20., 26.)
   assert cc.accel_shaper.kick_from == 0
   assert cc.accel_last == pytest.approx(P.SIXTH_GEAR_ACCEL, abs=1e-6)
 
@@ -1004,8 +1054,54 @@ def test_with_no_lead_a_lighter_6th_ask_kicks(cc, cs):
 def test_a_lead_shown_keeps_the_full_6th_ask(cc, cs):
   # route 00000086: the kicks behind a lead on asks under 0.55 that hunted
   P = CarControllerParams
-  drive(cc, cs, seconds(10.0), P.KICK_SIXTH_ASK - 0.01, 6, 25., 29.5, lead_visible=True)
+  lead_asks_that_come_and_go(cc, cs, P.KICK_SIXTH_ASK - 0.01, 25., 29.5)
   assert cc.accel_shaper.kick_from == 0
+
+
+def test_behind_a_lead_a_sustained_lighter_6th_ask_kicks(cc, cs):
+  # route 0000001c t=3984: 32 s at 65 mph behind a lead pulling away (47 -> 112 m), the plan asking 0.47
+  P = CarControllerParams
+  assert P.KICK_SIXTH_LEAD_FRAMES > 0
+  ask = P.KICK_SIXTH_ASK_NO_LEAD + 0.005  # over float32 rounding of the plan
+  drive(cc, cs, P.KICK_SIXTH_LEAD_FRAMES + P.KICK_FRAMES - 2, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 0
+  drive(cc, cs, 1, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 6
+  assert not cc.accel_shaper.kick_light  # started with the lead shown: the lead does not end it before the shift
+  drive(cc, cs, seconds(1.0), ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 6
+
+
+def test_behind_a_lead_an_ask_under_the_lighter_6th_ask_never_kicks(cc, cs):
+  P = CarControllerParams
+  drive(cc, cs, seconds(30.0), P.KICK_SIXTH_ASK_NO_LEAD - 0.01, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 0
+  assert cc.accel_last == pytest.approx(P.SIXTH_GEAR_ACCEL, abs=1e-6)
+
+
+def test_behind_a_lead_the_sustained_ask_restarts_after_a_dip(cc, cs):
+  P = CarControllerParams
+  ask = P.KICK_SIXTH_ASK_NO_LEAD + 0.005
+  drive(cc, cs, P.KICK_SIXTH_LEAD_FRAMES + P.KICK_FRAMES - 2, ask, 6, 25., 29.5, lead_visible=True)
+  drive(cc, cs, 1, P.KICK_SIXTH_ASK_NO_LEAD - 0.05, 6, 25., 29.5, lead_visible=True)
+  drive(cc, cs, P.KICK_SIXTH_LEAD_FRAMES + P.KICK_FRAMES - 2, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 0
+  drive(cc, cs, 1, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 6
+
+
+def test_behind_a_lead_no_sustained_kick_through_the_cooldown(cc, cs):
+  # the anti-hunt cooldown after an upshift into 6th still holds the sustained lead ask off
+  P = CarControllerParams
+  ask = P.KICK_SIXTH_ASK_NO_LEAD + 0.005
+  drive(cc, cs, seconds(1.0), ask, 5, 25., 29.5, lead_visible=True)
+  drive(cc, cs, P.KICK_COOLDOWN_FRAMES - 1, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 0
+  # the sustained time only starts counting once the cooldown is over
+  drive(cc, cs, 1 + P.KICK_SIXTH_LEAD_FRAMES + P.KICK_FRAMES - 2, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 0
+  drive(cc, cs, 1, ask, 6, 25., 29.5, lead_visible=True)
+  assert cc.accel_shaper.kick_from == 6
 
 
 def kick_on_a_light_ask_with_no_lead(cc, cs, ask):
@@ -1020,7 +1116,9 @@ def test_a_lead_before_the_downshift_ends_a_light_ask_kick(cc, cs):
   kick_on_a_light_ask_with_no_lead(cc, cs, 0.49)
   drive(cc, cs, 1, 0.49, 6, 25., 29.5, lead_visible=True)
   assert cc.accel_shaper.kick_from == 0
-  drive(cc, cs, seconds(3.0), 0.49, 6, 25., 29.5, lead_visible=True)
+  # back at 6th's cap (inside the sustained lead time, after which the lead's own rule may kick)
+  drive(cc, cs, seconds(1.5), 0.49, 6, 25., 29.5, lead_visible=True)
+  assert seconds(1.5) < P.KICK_SIXTH_LEAD_FRAMES
   assert cc.accel_last == pytest.approx(P.SIXTH_GEAR_ACCEL, abs=1e-6)
 
 
