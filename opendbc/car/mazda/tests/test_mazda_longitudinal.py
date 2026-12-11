@@ -1768,3 +1768,186 @@ def test_cruise_frame_wheel_with_cruise_on_not_engaged(cc, cs, mads, available, 
   assert on_car and on_radar
   assert bool(on_car[0][4] & 0x20) == white
   assert not on_radar[0][4] & 0x20
+
+
+# Soft landing
+
+def _land_floor(v):
+  P = CarControllerParams
+  return float(np.interp(v, [0., P.LAND_SPEED], [P.LAND_DECEL_STOPPED, P.LAND_DECEL_AT_SPEED]))
+
+
+def _brake_at_speed(cc, cs, plan=-1.5, v_ego=5., **kwargs):
+  for _ in range(seconds(2.0)):
+    step_long(cc, cs, accel=plan, cruise_engaged=True, v_ego=v_ego, **kwargs)
+
+
+@pytest.mark.parametrize("v_ego", [0.2, 0.9, 1.7])
+@pytest.mark.parametrize("lead_visible", [True, False])
+def test_landing_eases_the_last_of_a_stop(cc, cs, v_ego, lead_visible):
+  """Rolling under 4 mph, a -1.5 brake eases to the landing floor for this speed, no faster than LAND_EASE_RATE, with or
+  without a lead shown (the handover reference cannot undo it)."""
+  _brake_at_speed(cc, cs, lead_visible=lead_visible)
+  assert cc.accel_last == pytest.approx(-1.5, abs=1e-6)
+  prev = cc.accel_last
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=v_ego, lead_visible=lead_visible)
+    assert cc.accel_last - prev <= CarControllerParams.LAND_EASE_RATE * DT_CTRL + 1e-9
+    prev = cc.accel_last
+  assert cc.accel_last == pytest.approx(_land_floor(v_ego), abs=1e-6)
+
+
+def test_landing_keeps_a_gentler_plan(cc, cs):
+  """A plan already softer than the floor passes as is."""
+  _brake_at_speed(cc, cs, plan=-0.3)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=-0.3, cruise_engaged=True, v_ego=1.0)
+  assert cc.accel_last == pytest.approx(-0.3, abs=1e-6)
+
+
+@pytest.mark.parametrize("plan,v_ego,standstill", [(-1.5, CarControllerParams.LAND_SPEED + 0.01, False), (-1.5, 3.0, False),
+                                                   (CarControllerParams.LAND_URGENT, 1.0, False), (-2.5, 1.0, False),
+                                                   (-1.5, 0., True)])
+def test_no_landing_at_speed_urgent_or_stopped(cc, cs, plan, v_ego, standstill):
+  """At 4 mph and over, an urgent plan (a lead or obstacle close) and standstill keep the plan's brake."""
+  _brake_at_speed(cc, cs, plan=plan)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=plan, cruise_engaged=True, v_ego=v_ego, standstill=standstill)
+  assert cc.accel_last == pytest.approx(plan, abs=1e-6)
+
+
+def test_an_urgent_brake_mid_landing_catches_up_at_the_winddown_limit(cc, cs):
+  """Landed at the floor, a plan turning urgent firms the brake at once, at the usual winddown limit."""
+  _brake_at_speed(cc, cs)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=1.0)
+  prev = cc.accel_last
+  step_long(cc, cs, accel=-3.0, cruise_engaged=True, v_ego=1.0)
+  assert cc.accel_last == pytest.approx(prev + CarControllerParams.ACCEL_WINDDOWN_LIMIT, abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_land_rule_fuzz(seed):
+  """The rule itself: never firmer than the shaped command; above it only toward the floor for this speed and no faster
+  than LAND_EASE_RATE from the last command; untouched at speed, when not armed, for an urgent plan or a positive command."""
+  P = CarControllerParams
+  rng = np.random.default_rng(seed)
+  for _ in range(2000):
+    accel, last, plan = rng.uniform(-3.5, 1.5, 3)
+    v = float(rng.choice([rng.uniform(0., P.LAND_SPEED), rng.uniform(P.LAND_SPEED, 10.), P.LAND_SPEED, 0.]))
+    armed = bool(rng.random() < 0.8)
+    out = AccelShaper._land(float(accel), float(last), float(plan), v, armed)
+    assert out >= accel
+    if not armed or v >= P.LAND_SPEED or plan <= P.LAND_URGENT or accel >= 0.:
+      assert out == accel
+    if out > accel:
+      assert out <= _land_floor(v) + 1e-12
+      assert out <= last + P.LAND_EASE_RATE * DT_CTRL + 1e-12
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_landing_only_softens_and_an_urgent_brake_catches_up(seed):
+  """Two shapers on the same drive, one without the landing: the landed command is never firmer, every frame; it differs
+  only after rolling under LAND_SPEED with a non-urgent brake; and under an urgent plan it is the usual slew-limited step
+  from its own last command, the landing out of the way (from a landed command an urgent brake builds at the full
+  winddown limit)."""
+  P = CarControllerParams
+  rng = np.random.default_rng(seed)
+  new, old = AccelShaper(), AccelShaper()
+  old._land = lambda accel, last, plan_accel, v_ego, armed: accel
+  sm_new, sm_old = StandstillHold(), StandstillHold()
+  last_new = last_old = 0.
+  plan, v = -1., 3.
+  landed_since = None
+  prev_new = 0.
+  armed = True
+  for k in range(6000):
+    plan = float(np.clip(plan + rng.normal(0., 0.12), -3., 1.2)) if rng.random() > 0.01 else float(rng.uniform(-3., 1.))
+    v = float(np.clip(v + rng.normal(0., 0.05) + (0.02 if plan > 0 else -0.02), 0., 6.))
+    standstill = v < 0.05
+    stopping = standstill or (v < 0.5 and plan < 0.)
+    lead = bool(rng.random() < 0.5)
+    for sm in (sm_new, sm_old):
+      sm.update(True, stopping, standstill, plan, False, False)
+    last_new = new.update(True, plan, last_new, sm_new, standstill, False, v, 1, a_ego=0., lead_visible=lead, long_engaged=True)
+    last_old = old.update(True, plan, last_old, sm_old, standstill, False, v, 1, a_ego=0., lead_visible=lead, long_engaged=True)
+    assert last_new >= last_old - 1e-9, f"frame {k}"
+    # armed: off from standstill until the plan asks to move, LAND_SPEED or (never here) control lapsing, not at standstill
+    armed = False if standstill else (True if plan > 0. or v >= P.LAND_SPEED else armed)
+    assert new.land_armed == armed, f"frame {k}"
+    if armed and v < P.LAND_SPEED and P.LAND_URGENT < plan < 0.:
+      landed_since = k
+    if landed_since is None:
+      assert last_new == pytest.approx(last_old, abs=1e-9), f"frame {k}"
+    if plan <= P.LAND_URGENT and prev_new <= 0. and not sm_new.holding:
+      step = float(np.clip(plan, prev_new + P.ACCEL_WINDDOWN_LIMIT, prev_new + P.ACCEL_WINDUP_LIMIT))
+      assert last_new == pytest.approx(step, abs=1e-9), f"frame {k}"
+    prev_new = last_new
+
+
+@pytest.mark.parametrize("after", [seconds(0.1), seconds(0.3), seconds(0.6)])
+def test_landing_inside_a_gas_return_window(after):
+  """A brake under 4 mph mid-climb (a push off a stop-sign crawl, then a stop): never later than the shaper without the
+  climb, and it still lands at the floor for this speed."""
+  v = 1.5
+  frames = [(0.85, False, 0.7)] * after + [(-1.5, False, 0.7)] * seconds(1.0)
+  new, ref = handover_vs_reference(frames, v_ego=v)
+  assert_braking_never_later(frames, new, ref)
+  assert new[-1] == pytest.approx(_land_floor(v), abs=1e-6)
+  assert ref[-1] == pytest.approx(_land_floor(v), abs=1e-6)
+
+
+def _arrive(cc, cs, v_ego=1.0):
+  """Landed at the floor rolling at v_ego, then a standstill frame: this stop has arrived."""
+  _brake_at_speed(cc, cs)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=v_ego)
+  assert cc.accel_last == pytest.approx(_land_floor(v_ego), abs=1e-6)
+  step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=0., standstill=True)
+
+
+def test_no_landing_after_the_stop_through_a_roll(cc, cs):
+  """Rolling again after the stop (the roll-and-grab), the brake is the plan's: the landing does not ease it again."""
+  _arrive(cc, cs)
+  for _ in range(seconds(0.5)):
+    step_long(cc, cs, accel=-1.2, cruise_engaged=True, v_ego=0.2)
+  assert cc.accel_last == pytest.approx(-1.2, abs=1e-6)
+
+
+def test_standstill_flicker_does_not_rearm_the_landing(cc, cs):
+  """The standstill flag flipping at the stop (15 of 95 logged stops) keeps the landing off."""
+  _arrive(cc, cs)
+  for k in range(seconds(1.0)):
+    step_long(cc, cs, accel=-1.2, cruise_engaged=True, v_ego=0.1, standstill=k % 3 == 0)
+  assert cc.accel_last == pytest.approx(-1.2, abs=1e-6)
+
+
+@pytest.mark.parametrize("rearm", ["plan_go", "speed", "inactive"])
+def test_the_next_stop_lands_again(cc, cs, rearm):
+  """A pull-away (the plan asks to move), LAND_SPEED reached or control lapsing re-arms it for the next stop."""
+  _arrive(cc, cs)
+  if rearm == "plan_go":
+    step_long(cc, cs, accel=0.3, cruise_engaged=True, v_ego=0.3)
+  elif rearm == "speed":
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=CarControllerParams.LAND_SPEED + 0.01)
+  else:
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=0.3, long_active=False)
+  for _ in range(seconds(1.5)):
+    step_long(cc, cs, accel=-1.5, cruise_engaged=True, v_ego=1.0)
+  assert cc.accel_last == pytest.approx(_land_floor(1.0), abs=1e-6)
+
+
+def test_a_positive_blip_at_standstill_does_not_arm(cc, cs):
+  """The plan drifting positive while stopped (before shouldStop lands) never arms the landing at standstill."""
+  _arrive(cc, cs)
+  for k in range(seconds(0.5)):
+    step_long(cc, cs, accel=0.1 if k % 4 == 0 else -1.2, cruise_engaged=True, v_ego=0., standstill=True)
+    assert not cc.accel_shaper.land_armed
+
+
+def test_a_new_shaper_starts_armed():
+  """Nothing has stopped yet: the first brake under 4 mph lands."""
+  sh, sm = AccelShaper(), StandstillHold()
+  sm.update(True, False, False, -1.5, False, False)
+  out = sh.update(True, -1.5, -1.0, sm, False, False, 1.0, 1, long_engaged=True)
+  assert out == pytest.approx(min(_land_floor(1.0), -1.0 + CarControllerParams.LAND_EASE_RATE * DT_CTRL), abs=1e-9)

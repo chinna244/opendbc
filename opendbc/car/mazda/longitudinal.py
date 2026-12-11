@@ -170,6 +170,7 @@ class AccelShaper:
     self.kick_light = False  # the current kick started only under the no-lead rules
     self.kick_frames_full = 0  # frames the kick conditions held under the rules a lead shown keeps
     self.sixth_lead_frames = 0  # frames 6th's cap has held back the no-lead ask with a lead shown
+    self.land_armed = True  # the soft landing may act: not since this stop reached standstill
 
   def _update_gear(self, gear_box: int, v_ego: float) -> None:
     if self.upshift_hold_frames > 0:
@@ -333,6 +334,17 @@ class AccelShaper:
     return accel
 
   @staticmethod
+  def _land(accel: float, last: float, plan_accel: float, v_ego: float, armed: bool) -> float:
+    """The soft landing: rolling under LAND_SPEED, a brake no firmer than the landing floor for this speed, eased
+    toward at LAND_EASE_RATE from last. Never firmer than accel (a positive one passes: the floor is under it); an
+    urgent plan, or not armed (standstill reached in this stop), passes accel as is."""
+    P = CarControllerParams
+    if not armed or v_ego >= P.LAND_SPEED or plan_accel <= P.LAND_URGENT:
+      return accel
+    floor = float(np.interp(v_ego, [0., P.LAND_SPEED], [P.LAND_DECEL_STOPPED, P.LAND_DECEL_AT_SPEED]))
+    return max(accel, min(floor, last + P.LAND_EASE_RATE * DT_CTRL))
+
+  @staticmethod
   def _hold(accel: float, last: float, plan_accel: float, sm: StandstillHold) -> float:
     """The standstill hold's own commands, last of all. last is the command sent the frame before."""
     if sm.car_has_hold:
@@ -359,6 +371,13 @@ class AccelShaper:
     elif v_ego >= CarControllerParams.LAUNCH_SPEED or plan_accel < 0. or abs(steer_angle) > CarControllerParams.LAUNCH_STEER_MAX:
       self.launch = False  # a turn ends it: straightening out past LAUNCH_ROLL_SPEED is no pull-away
     self.straight = abs(steer_angle) <= CarControllerParams.LAUNCH_STEER_MAX
+    # The landing is for the arrival: once this stop reaches standstill it stays off, through standstill flicker (15 of
+    # 95 stops flip it again within 2 s) and a roll after the stop, until the plan asks to move, the car is back at
+    # LAND_SPEED or control lapses, never at standstill itself.
+    if standstill:
+      self.land_armed = False
+    elif not long_active or plan_accel > 0. or v_ego >= CarControllerParams.LAND_SPEED:
+      self.land_armed = True
     self._update_kick(long_active, plan_accel, v_ego, v_set, lead_visible)
     climb = self._update_handover(long_engaged, long_active, standstill, v_ego, a_ego, lead_visible, gas_pressed, plan_accel)
     if sm.just_released:
@@ -405,6 +424,9 @@ class AccelShaper:
           # A brake request, or any slowing behind a lead, is never answered later than it would have been without
           # the handover climb.
           accel = min(accel, baseline)
+        # Arriving at a stop: ease the last of the braking, the reference alike so the min above cannot undo it.
+        accel = self._land(accel, accel_last, plan_accel, v_ego, self.land_armed)
+        baseline = self._land(baseline, self.baseline, plan_accel, v_ego, self.land_armed)
       if not plain:
         baseline = accel
       accel = self._hold(accel, accel_last, plan_accel, sm)

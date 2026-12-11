@@ -294,6 +294,17 @@ class CarControllerParams:
   # Limit upward plan-command slew in the brake region without delaying braking response.
   ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL     # m/s2 per frame
   ACCEL_WINDDOWN_LIMIT = -10.0 * DT_CTRL  # m/s2 per frame, clips only the p99.9+ steps
+  # Soft landing: arriving at a stop still braking hard rocks the car and can roll-and-grab after it (314 op stops: all 5
+  # post-stop bumps had a last-0.6 s car decel of -0.8 or more; the plan itself, FirmStop and the lead MPC each brake
+  # -1.0..-1.5 into standstill). Under LAND_SPEED, still rolling, a brake request is answered no firmer than
+  # LAND_DECEL_STOPPED..LAND_DECEL_AT_SPEED by speed, eased toward at LAND_EASE_RATE. A plan at LAND_URGENT or below
+  # (a lead or obstacle close) skips it. Replayed on 386 stops (0.1 s dead + 0.3 s lag car): stops ending at -0.8 or
+  # firmer 173 -> 5 (all urgent), the car stops 0.17 m further on median, 0.39 m p90, never shorter.
+  LAND_SPEED = 1.8  # m/s (4 mph)
+  LAND_DECEL_STOPPED = -0.4  # m/s2, the firmest command at standstill speed
+  LAND_DECEL_AT_SPEED = -1.0  # m/s2, ...and at LAND_SPEED
+  LAND_URGENT = -2.0  # m/s2
+  LAND_EASE_RATE = 2.0  # m/s3
 
   @classmethod
   def request_delta(cls, last: int, new: int) -> int:
