@@ -31,6 +31,8 @@ RELEASE_SETTLE_FRAMES = int(1.0 / DT_CTRL)
 RELEASE_ACCEL = 0.25  # m/s^2
 # The still-stopped breakaway ramp gives up after this.
 BREAKAWAY_FRAMES = int(3.0 / DT_CTRL)
+# Frames the brake release may hold the command above the plan.
+BRAKE_RELEASE_FRAMES = int(CarControllerParams.ACCEL_BRAKE_RELEASE_T / DT_CTRL)
 # leadVisible toggles 2.3 times a minute while moving, half its runs under 0.6 s, mostly on a
 # marginal lead past 100 m. Showing it after 0.5 s and dropping it after 1.0 s leaves under one
 # change a minute (routes 25e-2c1, 4a3fe2b0e8aec968/0000006e).
@@ -141,8 +143,10 @@ class AccelShaper:
 
   A hold's release ramps up from the relaxed command, with a bounded breakaway while the car is
   still stopped. Otherwise the plan is slew-limited, and positive commands are capped by a
-  ceiling and build rate keyed on speed and lift at stock's rate. The standstill hold's own
-  commands come last. accel_last is the command sent the frame before.
+  ceiling and build rate keyed on speed and lift at stock's rate. A plan that is done braking
+  walks the command up until the DSC lets go, because until then the PCM keeps the engine at fuel
+  cut and the car coasts whatever the command says. The standstill hold's own commands come last.
+  accel_last is the command sent the frame before.
   """
 
   def __init__(self):
@@ -171,6 +175,7 @@ class AccelShaper:
     self.kick_frames_full = 0  # frames the kick conditions held under the rules a lead shown keeps
     self.sixth_lead_frames = 0  # frames 6th's cap has held back the no-lead ask with a lead shown
     self.land_armed = True  # the soft landing may act: not since this stop reached standstill
+    self.brake_release_frames = 0  # frames of the current brake release attempt
 
   def _update_gear(self, gear_box: int, v_ego: float) -> None:
     if self.upshift_hold_frames > 0:
@@ -333,6 +338,16 @@ class AccelShaper:
       accel = max(accel, last + P.ACCEL_LIFT_LIMIT * DT_CTRL)
     return accel
 
+  def _brake_release(self, accel: float, last: float, v_ego: float) -> float:
+    """Walk the command up from last toward ACCEL_BRAKE_RELEASE_MAX, never past this gear's cap (the push that
+    drops it a gear); never lowers accel."""
+    P = CarControllerParams
+    top = P.ACCEL_BRAKE_RELEASE_MAX
+    cap = self._gear_cap(self.gear, v_ego)  # a kick never runs here: any brake request ends one
+    if cap is not None:
+      top = min(top, cap)
+    return max(accel, min(last + P.ACCEL_BRAKE_RELEASE_RAMP * DT_CTRL, top))
+
   @staticmethod
   def _land(accel: float, last: float, plan_accel: float, v_ego: float, armed: bool) -> float:
     """The soft landing: rolling under LAND_SPEED, a brake no firmer than the landing floor for this speed, eased
@@ -361,7 +376,10 @@ class AccelShaper:
   def update(self, long_active: bool, plan_accel: float, accel_last: float, sm: StandstillHold,
              standstill: bool, body_hold: bool, v_ego: float, gear_box: int = 0, a_ego: float = 0.,
              lead_visible: bool = True, gas_pressed: bool = False, long_engaged: bool = False,
-             steer_angle: float = 0., v_set: float = 0.) -> float:
+             steer_angle: float = 0., v_set: float = 0., friction_braking: bool = False) -> float:
+    # Each release is one bounded attempt, so a DSC that keeps braking is not leaned on.
+    if not (friction_braking and long_active) or plan_accel < 0.:
+      self.brake_release_frames = 0
     self._update_gear(gear_box, v_ego)
     if not long_active:
       self.launch = False  # the driver's own pull-away, or one they took over
@@ -424,6 +442,11 @@ class AccelShaper:
           # A brake request, or any slowing behind a lead, is never answered later than it would have been without
           # the handover climb.
           accel = min(accel, baseline)
+        if friction_braking and plan_accel >= 0. and not standstill and self.brake_release_frames < BRAKE_RELEASE_FRAMES:
+          # The plan is done braking but the DSC is not: cross the PCM's release threshold, the reference alike.
+          self.brake_release_frames += 1
+          accel = self._brake_release(accel, accel_last, v_ego)
+          baseline = self._brake_release(baseline, self.baseline, v_ego)
         # Arriving at a stop: ease the last of the braking, the reference alike so the min above cannot undo it.
         accel = self._land(accel, accel_last, plan_accel, v_ego, self.land_armed)
         baseline = self._land(baseline, self.baseline, plan_accel, v_ego, self.land_armed)
