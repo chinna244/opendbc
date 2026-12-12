@@ -55,15 +55,16 @@ def lead(cc, cs, n, **kwargs):
 def test_lead_request_carries_only_the_lead(cc, cs):
   """The panda takes only RADAR_HAS_LEAD and RADAR_LEAD_RELATIVE_DISTANCE from it (mazda_shadow_build)."""
   req = lead_requests(cc, cs, seconds(1.0), lead_visible=True, cruise_engaged=True, v_ego=10.)[-1]
-  assert req == bytes([0, 0, 0x80, 2 << 5, 0, 0, 0, 0])
+  assert req == bytes([0, 0, 0x80, 1 << 5, 0, 0, 0, 0])
 
 
 def test_lead_request_follows_the_lead_icon(cc, cs):
-  """The dash lead shows and hides with the teardown's LeadIcon hysteresis, 3 behind a stopped lead."""
+  """The dash lead shows and hides with the teardown's LeadIcon hysteresis, at the radar's following level
+  moving or stopped (mazdacan.RACE_LEAD_LEVEL)."""
   assert lead(cc, cs, seconds(0.4), lead_visible=True, v_ego=10.) == (0, 0)
-  assert lead(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.) == (1, 2)
-  assert lead(cc, cs, seconds(0.2), lead_visible=True, standstill=True) == (1, 3)
-  assert lead(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.) == (1, 2)
+  assert lead(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.) == (1, 1)
+  assert lead(cc, cs, seconds(0.2), lead_visible=True, standstill=True) == (1, 1)
+  assert lead(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.) == (1, 1)
   assert lead(cc, cs, seconds(0.2), lead_visible=False, v_ego=10.) == (0, 0)
 
 

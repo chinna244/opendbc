@@ -52,19 +52,18 @@ LEAD_HIDE_FRAMES = int(1.0 / DT_CTRL)
 
 
 class LeadIcon:
-  """The dash lead icon: leadVisible once it has held long enough to stop it flickering, as CRZ_CTRL's
-  RADAR_LEAD_RELATIVE_DISTANCE with stock's bucket: 3 behind a stopped lead, 2 while following, 0 none."""
+  """The dash lead icon: leadVisible once it has held long enough to stop it flickering."""
 
   def __init__(self):
     self.shown = False
     self.frames = 0
 
-  def update(self, lead_visible: bool, standstill: bool) -> int:
+  def update(self, lead_visible: bool) -> bool:
     self.frames = self.frames + 1 if lead_visible != self.shown else 0
     if self.frames >= (LEAD_SHOW_FRAMES if lead_visible else LEAD_HIDE_FRAMES):
       self.shown = lead_visible
       self.frames = 0
-    return (3 if standstill else 2) if self.shown else 0
+    return self.shown
 
 
 class StandstillHold:

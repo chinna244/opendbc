@@ -293,7 +293,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     accel = self.accel_shaper.update(long_active, CC.actuators.accel, self.accel_last, sm, CS.out.standstill,
                                      CS.body_hold, CS.out.vEgoRaw, CS.friction_braking)
     self.accel_last = accel
-    lead_distance = self.lead_icon.update(CC.hudControl.leadVisible, CS.out.standstill)
+    lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
 
     if radar_master and self.frame % CarControllerParams.RADAR_STEP == 0:
       for bus in LONG_BUSES:
@@ -311,7 +311,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       bars = int(CC.hudControl.leadDistanceBars) or 2
       gap = (5 - bars) if (long_engaged or acc_available) else 0
       acc_active_2 = sm.acc_active_2 if long_engaged else False
-      # The vision lead on the dash (LeadIcon); the tracks stay empty.
+      # Show the vision lead on the dash with stock's distance bucket: 3 behind a stopped lead,
+      # 2 while following. The tracks stay empty.
+      lead_distance = (3 if CS.out.standstill else 2) if lead_shown else 0
       for bus in LONG_BUSES:
         can_sends.append(mazdacan.create_acc_command(self.packer, bus, self.long_counter, accel,
                                                      long_active=long_engaged, acc_available=acc_available,
@@ -363,9 +365,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       self.accel_last = accel
 
     can_sends = []
-    lead_distance = self.lead_icon.update(CC.hudControl.leadVisible, CS.out.standstill)
+    lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
     if self.radar_race and self.frame % CarControllerParams.LEAD_STEP == 0:
-      can_sends.append(mazdacan.create_lead_request(self.packer, lead_distance))
+      can_sends.append(mazdacan.create_lead_request(self.packer, lead_shown))
     if long_active and self.frame % CarControllerParams.LONG_STEP == 0:
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel, stopping=sm.stop_bits,
                                                      resume_unlatching=sm.resume_unlatching))
