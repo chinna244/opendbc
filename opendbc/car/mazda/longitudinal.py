@@ -44,7 +44,7 @@ RELEASE_SHAPE_FRAMES = int(0.2 / DT_CTRL)
 # Frames the brake release may hold the command above the plan.
 BRAKE_RELEASE_FRAMES = int(CarControllerParams.ACCEL_BRAKE_RELEASE_T / DT_CTRL)
 BRAKE_RELEASE_FRAMES_RACE = int(CarControllerParams.ACCEL_BRAKE_RELEASE_T_RACE / DT_CTRL)
-# Radar teardown's dash lead icon: leadVisible toggles 2.3 times a minute while moving, half its runs
+# The dash lead icon: leadVisible toggles 2.3 times a minute while moving, half its runs
 # under 0.6 s, mostly on a marginal lead past 100 m. Showing it after 0.5 s and dropping it after
 # 1.0 s leaves under one change a minute (routes 25e-2c1, 4a3fe2b0e8aec968/0000006e).
 LEAD_SHOW_FRAMES = int(0.5 / DT_CTRL)
@@ -52,18 +52,20 @@ LEAD_HIDE_FRAMES = int(1.0 / DT_CTRL)
 
 
 class LeadIcon:
-  """The dash lead icon under the radar teardown: leadVisible once it has held long enough to stop it flickering."""
+  """The dash lead icon: leadVisible once it has held long enough to stop it flickering, as CRZ_CTRL's
+  RADAR_LEAD_RELATIVE_DISTANCE with stock's bucket: 3 behind a stopped lead, 2 while following, 0 none.
+  The radar teardown sends it in its own CRZ_CTRL, the radar race to the panda's shadow slot."""
 
   def __init__(self):
     self.shown = False
     self.frames = 0
 
-  def update(self, lead_visible: bool) -> bool:
+  def update(self, lead_visible: bool, standstill: bool) -> int:
     self.frames = self.frames + 1 if lead_visible != self.shown else 0
     if self.frames >= (LEAD_SHOW_FRAMES if lead_visible else LEAD_HIDE_FRAMES):
       self.shown = lead_visible
       self.frames = 0
-    return self.shown
+    return (3 if standstill else 2) if self.shown else 0
 
 
 class StandstillHold:

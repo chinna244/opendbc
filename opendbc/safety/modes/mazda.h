@@ -113,6 +113,18 @@
 #define MAZDA_CRZ_INFO_STOPPING_2_BIT 52U
 #define MAZDA_CRZ_INFO_RESUME_BIT 54U
 
+// CRZ_CTRL's lead, as the cluster draws it (the CMU's LEADING_VEHICLE_DISPLAY 23|1 and DRSS_DISTANCE
+// 31|3): byte 2 bit 7 and byte 3 bits 7-5. CRZ_ACTIVE is GET_BIT 3.
+#define MAZDA_CRZ_CTRL_ACTIVE_BIT 3U
+#define MAZDA_CRZ_CTRL_LEAD_MASK 0x80U       // byte 2
+#define MAZDA_CRZ_CTRL_LEAD_DIST_MASK 0xE0U  // byte 3
+#define MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT 5U
+#define MAZDA_CRZ_CTRL_LEAD_DIST_MAX 5U
+
+static uint8_t mazda_crz_ctrl_lead_distance(const CANPacket_t *msg) {
+  return (msg->data[3] & MAZDA_CRZ_CTRL_LEAD_DIST_MASK) >> MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT;
+}
+
 static bool mazda_mrcc_off_msg_valid(const CANPacket_t *msg) {
   // Exact active-low MRCC master tap. CTR occupies the variable bits in byte 3;
   // all other buttons and payload bits remain pinned. The TX whitelist pins the length.
@@ -658,8 +670,15 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // Radar race: openpilot's CRZ_CTRL is only the lead mazda_shadow_build puts into the radar's own
+  // frame. The panda never sends it as is (the shadow slot keeps it), and nothing else in it is used.
+  if (safety_setup.mazda_radar_race && msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN) &&
+      (mazda_crz_ctrl_lead_distance(msg) > MAZDA_CRZ_CTRL_LEAD_DIST_MAX)) {
+    tx = false;
+  }
+
   if (safety_setup.mazda_longitudinal && (msg->addr == MAZDA_CRZ_CTRL)) {
-    bool cruise_active = GET_BIT(msg, 3U);
+    bool cruise_active = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT);
     if (!safety.controls_allowed && cruise_active) {
       tx = false;
     }
@@ -893,6 +912,42 @@ static const RaceSlot *mazda_race_slot(void) {
   return slot;
 }
 
+// The cluster draws the lead car from the radar's CRZ_CTRL, which under the race is the radar's own
+// target: it sees a stopped car at about 17 m, openpilot's camera from 100 m and more. CRZ_CTRL has
+// no counter or checksum, so the panda follows each of the radar's frames with a copy carrying
+// openpilot's lead, and only while openpilot has the car (controls allowed, the radar showing
+// cruise active), keeps asking, and its lead differs from the radar's. The lead bit is openpilot's.
+// DRSS_DISTANCE stays the radar's while both have a lead (it also carries the stop-and-go phase),
+// is openpilot's when only openpilot has one and 0 when openpilot has none. Every other bit, the
+// radar's warnings with them, is the radar's. On 2026-12-09 the cluster drew both senders' distance
+// bars and they flickered; this copy goes out of a dedicated buffer right behind the radar's.
+#define MAZDA_SHADOW_FRESH_US 250000U  // the car controller asks at 10 Hz
+
+static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+  const bool valid = (stock->addr == MAZDA_CRZ_CTRL) && (op->addr == MAZDA_CRZ_CTRL) && (GET_LEN(stock) == 8U) && (GET_LEN(op) == 8U) &&
+                     (mazda_crz_ctrl_lead_distance(op) <= MAZDA_CRZ_CTRL_LEAD_DIST_MAX);
+  // called only while mazda_shadow_slot offers the slot, so under the race
+  bool shadow = valid && !safety_setup.mazda_race_probe && safety.controls_allowed &&
+                GET_BIT(stock, MAZDA_CRZ_CTRL_ACTIVE_BIT) && (op_age_us < MAZDA_SHADOW_FRESH_US);
+  if (shadow) {
+    const bool op_lead = (op->data[2] & MAZDA_CRZ_CTRL_LEAD_MASK) != 0U;
+    uint8_t dist = 0U;
+    if (op_lead) {
+      dist = (mazda_crz_ctrl_lead_distance(stock) != 0U) ? mazda_crz_ctrl_lead_distance(stock) : mazda_crz_ctrl_lead_distance(op);
+    }
+    *out = *stock;
+    out->data[2] = (stock->data[2] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_MASK) | (op->data[2] & MAZDA_CRZ_CTRL_LEAD_MASK);
+    out->data[3] = (stock->data[3] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_DIST_MASK) | (uint8_t)(dist << MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT);
+    shadow = (out->data[2] != stock->data[2]) || (out->data[3] != stock->data[3]);
+  }
+  return shadow;
+}
+
+static const ShadowSlot *mazda_shadow_slot(void) {
+  static const ShadowSlot MAZDA_SHADOW_SLOT = {.addr = MAZDA_CRZ_CTRL, .bus = MAZDA_MAIN, .max_age_us = MAZDA_SHADOW_FRESH_US};
+  return safety_setup.mazda_radar_race ? &MAZDA_SHADOW_SLOT : NULL;
+}
+
 static bool mazda_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
 
@@ -936,10 +991,11 @@ static safety_config mazda_init(uint16_t param) {
     MAZDA_COMMON_TX_MSGS
   };
 
-  // The radar keeps sending its own CRZ_INFO, so no relay check.
+  // The radar keeps sending its own CRZ_INFO and CRZ_CTRL, so no relay check.
   static const CanMsg MAZDA_RACE_TX_MSGS[] = {
     MAZDA_COMMON_TX_MSGS
     {MAZDA_CRZ_INFO, 0, 8, .check_relay = false},
+    {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false},
   };
 
   // Radar teardown: replaced-radar addresses omit relay checks because the radar remains live
@@ -1036,6 +1092,8 @@ static const safety_hooks mazda_hooks = {
   .get_counter = mazda_get_counter,
   .race_slot = mazda_race_slot,
   .race_build = mazda_race_build,
+  .shadow_slot = mazda_shadow_slot,
+  .shadow_build = mazda_shadow_build,
 };
 
 #endif  // SAFETY_MODES_MAZDA_H

@@ -81,6 +81,14 @@ def create_acc_command(packer, bus, counter, accel, *, long_active, acc_availabl
   return packer.make_can_msg("CRZ_INFO", bus, values)  # the packer computes CHKSUM (mazda_checksum)
 
 
+def create_lead_request(packer, lead_distance):
+  """openpilot's dash lead for the panda's shadow slot under the radar race. The panda follows each of the
+  radar's CRZ_CTRL with a copy carrying this lead while it differs from the radar's own (mazda.h,
+  mazda_shadow_build), so the dash shows the lead openpilot drives on."""
+  return packer.make_can_msg("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_distance > 0),
+                                             "RADAR_LEAD_RELATIVE_DISTANCE": lead_distance})
+
+
 def create_crz_ctrl(packer, bus, long_active, acc_available, gap_setting, acc_active_2, *, lead_distance=0,
                     hbc_request=False, hands_off=False):
   """Radar teardown: CRZ_CTRL replaces the radar's cruise state and mirrors the driver's gap selection.

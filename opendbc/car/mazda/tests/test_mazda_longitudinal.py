@@ -13,7 +13,7 @@ import pytest
 
 from opendbc.car import DT_CTRL
 from opendbc.car.mazda import mazdacan
-from opendbc.car.mazda.tests.conftest import (CRZ_BTNS, CRZ_INFO, LongCtrlState, accel_cmd_raw, addrs, frame, frames,
+from opendbc.car.mazda.tests.conftest import (CRZ_BTNS, CRZ_CTRL, CRZ_INFO, LongCtrlState, accel_cmd_raw, addrs, frame, frames,
                                               parse_frame, step, step_long)
 from opendbc.car.mazda.longitudinal import AccelShaper, StandstillHold
 from opendbc.car.mazda.values import CarControllerParams
@@ -26,15 +26,47 @@ def seconds(t):
 
 
 def test_request_is_bus_0_crz_info_at_50hz(cc, cs):
-  """One CRZ_INFO per two control frames on the main bus, nothing else of the old takeover: no
-  CRZ_CTRL, no tracks, no UDS, nothing on the camera bus (the camera keeps the radar's frames)."""
+  """One CRZ_INFO per two control frames on the main bus and the dash lead at 10 Hz, nothing else
+  of the old takeover: no tracks, no UDS, nothing on the camera bus (the camera keeps the radar's frames)."""
   sent = []
   for _ in range(100):
     sends = step_long(cc, cs, accel=0.5, cruise_engaged=True, v_ego=10.)
     sent.extend(sends)
   assert len(frames(sent, CRZ_INFO, 0)) == 50
-  assert set(addrs(sent)) == {CRZ_INFO}
+  assert len(frames(sent, CRZ_CTRL, 0)) == 10
+  assert set(addrs(sent)) == {CRZ_INFO, CRZ_CTRL}
   assert all(b == 0 for _, _, b in sent)
+
+
+def lead_requests(cc, cs, n, **kwargs):
+  sent = []
+  for _ in range(n):
+    sent.extend(step_long(cc, cs, **kwargs))
+  return [parse_frame(CRZ_CTRL, d) for d in frames(sent, CRZ_CTRL)]
+
+
+def test_lead_request_carries_only_the_lead(cc, cs):
+  """The panda takes only RADAR_HAS_LEAD and RADAR_LEAD_RELATIVE_DISTANCE from it (mazda_shadow_build)."""
+  sent = []
+  for _ in range(seconds(1.0)):
+    sent.extend(step_long(cc, cs, lead_visible=True, cruise_engaged=True, v_ego=10.))
+  assert frames(sent, CRZ_CTRL)[-1] == bytes([0, 0, 0x80, 2 << 5, 0, 0, 0, 0])
+
+
+def test_lead_request_follows_the_lead_icon(cc, cs):
+  """The dash lead shows and hides with the teardown's LeadIcon hysteresis, 3 behind a stopped lead."""
+  assert lead_requests(cc, cs, seconds(0.4), lead_visible=True, v_ego=10.)[-1]["RADAR_HAS_LEAD"] == 0
+  assert lead_requests(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.)[-1]["RADAR_LEAD_RELATIVE_DISTANCE"] == 2
+  assert lead_requests(cc, cs, seconds(0.2), lead_visible=True, standstill=True)[-1]["RADAR_LEAD_RELATIVE_DISTANCE"] == 3
+  assert lead_requests(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.)[-1]["RADAR_HAS_LEAD"] == 1
+  req = lead_requests(cc, cs, seconds(0.2), lead_visible=False, v_ego=10.)[-1]
+  assert (req["RADAR_HAS_LEAD"], req["RADAR_LEAD_RELATIVE_DISTANCE"]) == (0, 0)
+
+
+def test_lead_request_goes_out_disengaged(cc, cs):
+  """The panda decides when it applies (openpilot engaged, the radar's cruise active); the request is
+  kept fresh so a frame is ready the moment it does."""
+  assert len(lead_requests(cc, cs, seconds(1.0), long_active=False, lead_visible=True)) == 10
 
 
 def test_request_carries_the_shaped_command(cc, cs):

@@ -212,10 +212,14 @@ def test_scenario_reaches_every_state():
   def tx_addrs(phase):
     return {addr for r in by_phase[phase] for addr, _, _ in r["tx"]}
 
-  assert tx_addrs("boot") == {0x243, 0x440}
+  assert tx_addrs("boot") == {0x243, 0x440, 0x21c}
   assert 0x21b not in tx_addrs("armed_idle")
-  # the race request only, at 50 Hz on the main bus: no CRZ_CTRL, tracks or UDS ever
-  assert all(addr not in (0x21c, 0x499, 0x361, 0x764) for r in by_phase.values() for rec in r for addr, _, _ in rec["tx"])
+  # the race request at 50 Hz on the main bus and the dash lead at 10 Hz: no tracks or UDS ever, and a
+  # CRZ_CTRL that carries the lead alone
+  assert all(addr not in (0x499, 0x361, 0x764) for r in by_phase.values() for rec in r for addr, _, _ in rec["tx"])
+  leads = [bytes.fromhex(d) for r in by_phase.values() for rec in r for addr, _, d in rec["tx"] if addr == 0x21c]
+  assert leads and all(d[:2] == b"\0\0" and d[2] & 0x7f == 0 and d[3] & 0x1f == 0 and d[4:] == bytes(4) for d in leads)
+  assert {d[2] >> 7 for d in leads} == {0, 1}
   assert all(bus == 0 for r in by_phase.values() for rec in r for addr, bus, _ in rec["tx"] if addr == 0x21b)
   assert sum(addr == 0x21b for r in by_phase["highway_rail"] for addr, _, _ in r["tx"]) == 95
   # 10 m/s (36 km/h): climbing at the EPS's own slew (9.33 delivered counts a frame at the map's
@@ -607,7 +611,9 @@ def test_stack_reaches_every_state():
   assert not cs(phase(alpha, "res_releases"), "cruiseStandstill")[-1]
   # the race runs through the gas, with no hold asked against it
   assert races(phase(alpha, "gas_override")) and not any(d[5] & 0x04 or d[6] & 0x50 for d in races(phase(alpha, "gas_override")))
-  assert all(not sent(phase(alpha, p[0]), a) for p in ALPHA_LONG_DRIVE for a in (0x21c, 0x499, 0x361, 0x764))
+  assert all(not sent(phase(alpha, p[0]), a) for p in ALPHA_LONG_DRIVE for a in (0x499, 0x361, 0x764))
+  # the dash lead goes to the panda's shadow slot, which keeps it (the safety model allows it)
+  assert sent(follow, 0x21c) and not sent(stack_records(alpha), 0x21c, allowed=False)
   # stock long: a refusal fed back on src 192, the non-delivery alert, the lane-keep setting, the buttons
   stock = "stock_long_cx5_2022"
   assert sent(phase(stock, "lateral_before_the_panda"), 0x243, allowed=False)
