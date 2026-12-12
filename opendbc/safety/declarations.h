@@ -265,12 +265,11 @@ typedef bool (*tx_hook)(const CANPacket_t *msg);  // returns true if the message
 typedef bool (*fwd_hook)(int bus_num, int addr);      // returns true if the message should be blocked from forwarding
 // the mode's race slot under its current param, or NULL
 typedef const RaceSlot *(*race_slot_hook)(void);
-// builds the race frame from the stock sender's frame and openpilot's approved one, op_age_us old; true to send it
-typedef bool (*race_build_hook)(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
+// builds a slot's frame (the race frame, or the shadow copy) from the stock sender's frame and openpilot's approved one,
+// op_age_us old; true to send it
+typedef bool (*slot_build_hook)(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
 // the mode's shadow slot under its current param, or NULL
 typedef const ShadowSlot *(*shadow_slot_hook)(void);
-// builds the copy sent after the stock sender's frame from it and openpilot's approved one, op_age_us old; true to send it
-typedef bool (*shadow_build_hook)(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
 
 typedef struct {
   safety_hook_init init;
@@ -285,9 +284,9 @@ typedef struct {
   get_counter_t get_counter;
   get_quality_flag_valid_t get_quality_flag_valid;
   race_slot_hook race_slot;
-  race_build_hook race_build;
+  slot_build_hook race_build;
   shadow_slot_hook shadow_slot;
-  shadow_build_hook shadow_build;
+  slot_build_hook shadow_build;
 } safety_hooks;
 
 bool safety_rx_hook(const CANPacket_t *msg);

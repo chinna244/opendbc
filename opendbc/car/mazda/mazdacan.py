@@ -82,9 +82,7 @@ def create_acc_command(packer, bus, counter, accel, *, long_active, acc_availabl
 
 
 def create_lead_request(packer, lead_distance):
-  """openpilot's dash lead for the panda's shadow slot under the radar race. The panda follows each of the
-  radar's CRZ_CTRL with a copy carrying this lead while it differs from the radar's own (mazda.h,
-  mazda_shadow_build), so the dash shows the lead openpilot drives on."""
+  """openpilot's dash lead (LeadIcon) for the panda's shadow slot under the radar race (mazda.h, mazda_shadow_build)."""
   return packer.make_can_msg("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_distance > 0),
                                              "RADAR_LEAD_RELATIVE_DISTANCE": lead_distance})
 

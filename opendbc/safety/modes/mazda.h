@@ -374,7 +374,7 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
   // enter controls on rising edge of ACC, exit controls on ACC off. Under the radar teardown the
   // radar's CRZ_CTRL is gone and PEDALS carries cruise (below).
   if (!safety_setup.mazda_longitudinal && msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
-    bool cruise_engaged = GET_BIT(msg, 3U);
+    bool cruise_engaged = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT);
     pcm_cruise_check(cruise_engaged);
     // With the TJA button owning lateral, MRCC no longer drives the MADS main edge: its
     // falling edge would exit the panda's lateral while the software's MADS stays on.
@@ -912,15 +912,11 @@ static const RaceSlot *mazda_race_slot(void) {
   return slot;
 }
 
-// The cluster draws the lead car from the radar's CRZ_CTRL, which under the race is the radar's own
-// target: it sees a stopped car at about 17 m, openpilot's camera from 100 m and more. CRZ_CTRL has
-// no counter or checksum, so the panda follows each of the radar's frames with a copy carrying
-// openpilot's lead, and only while openpilot has the car (controls allowed, the radar showing
-// cruise active), keeps asking, and its lead differs from the radar's. The lead bit is openpilot's.
-// DRSS_DISTANCE stays the radar's while both have a lead (it also carries the stop-and-go phase),
-// is openpilot's when only openpilot has one and 0 when openpilot has none. Every other bit, the
-// radar's warnings with them, is the radar's. On 2026-12-09 the cluster drew both senders' distance
-// bars and they flickered; this copy goes out of a dedicated buffer right behind the radar's.
+// The cluster draws the lead car from the radar's CRZ_CTRL, which under the race is the radar's own target (a stopped car
+// from about 17 m; openpilot's camera sees it from 100 m and more). The shadow copy carries openpilot's lead while openpilot
+// has the car (controls allowed, the radar's frame showing cruise active), keeps asking, and its lead differs: whether
+// there is a lead is openpilot's; the distance stays the radar's while both have one (it also carries the stop-and-go
+// phase), is openpilot's when only openpilot has one. Every other bit, the radar's warnings with them, is the radar's.
 #define MAZDA_SHADOW_FRESH_US 250000U  // the car controller asks at 10 Hz
 
 static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
@@ -930,13 +926,15 @@ static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, 
   bool shadow = valid && !safety_setup.mazda_race_probe && safety.controls_allowed &&
                 GET_BIT(stock, MAZDA_CRZ_CTRL_ACTIVE_BIT) && (op_age_us < MAZDA_SHADOW_FRESH_US);
   if (shadow) {
-    const bool op_lead = (op->data[2] & MAZDA_CRZ_CTRL_LEAD_MASK) != 0U;
+    // openpilot has a lead when it gives a distance (mazdacan.create_lead_request sets the lead bit with it)
+    const uint8_t op_dist = mazda_crz_ctrl_lead_distance(op);
+    const uint8_t radar_dist = mazda_crz_ctrl_lead_distance(stock);
     uint8_t dist = 0U;
-    if (op_lead) {
-      dist = (mazda_crz_ctrl_lead_distance(stock) != 0U) ? mazda_crz_ctrl_lead_distance(stock) : mazda_crz_ctrl_lead_distance(op);
+    if (op_dist != 0U) {
+      dist = (radar_dist != 0U) ? radar_dist : op_dist;
     }
     *out = *stock;
-    out->data[2] = (stock->data[2] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_MASK) | (op->data[2] & MAZDA_CRZ_CTRL_LEAD_MASK);
+    out->data[2] = (stock->data[2] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_MASK) | ((op_dist != 0U) ? MAZDA_CRZ_CTRL_LEAD_MASK : 0U);
     out->data[3] = (stock->data[3] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_DIST_MASK) | (uint8_t)(dist << MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT);
     shadow = (out->data[2] != stock->data[2]) || (out->data[3] != stock->data[3]);
   }

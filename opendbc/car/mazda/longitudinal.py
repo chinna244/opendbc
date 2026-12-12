@@ -53,8 +53,7 @@ LEAD_HIDE_FRAMES = int(1.0 / DT_CTRL)
 
 class LeadIcon:
   """The dash lead icon: leadVisible once it has held long enough to stop it flickering, as CRZ_CTRL's
-  RADAR_LEAD_RELATIVE_DISTANCE with stock's bucket: 3 behind a stopped lead, 2 while following, 0 none.
-  The radar teardown sends it in its own CRZ_CTRL, the radar race to the panda's shadow slot."""
+  RADAR_LEAD_RELATIVE_DISTANCE with stock's bucket: 3 behind a stopped lead, 2 while following, 0 none."""
 
   def __init__(self):
     self.shown = False

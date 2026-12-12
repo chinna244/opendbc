@@ -477,16 +477,21 @@ static bool race_build_copy(const CANPacket_t *stock, const CANPacket_t *op, uin
 
 // Both copies decide; the frame is sent only when they agree. The bytes are a function of the two
 // frames alone, so copy A's are the ones sent.
-bool safety_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+static bool slot_build_both(slot_build_hook build_copy, const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us,
+                            CANPacket_t *out) {
   safety_ts = microsecond_timer_get();
   CANPacket_t out_b = *out;
   current_copy = &safety_b;
-  bool built_b = race_build_copy(stock, op, op_age_us, &out_b);
+  bool built_b = build_copy(stock, op, op_age_us, &out_b);
   current_copy = &safety_a;
-  bool built = race_build_copy(stock, op, op_age_us, out);
+  bool built = build_copy(stock, op, op_age_us, out);
   bool same = (built == built_b);
   (void)safety_redundancy_check(same);
   return built && same;
+}
+
+bool safety_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+  return slot_build_both(race_build_copy, stock, op, op_age_us, out);
 }
 
 static const ShadowSlot *shadow_slot_copy(void) {
@@ -517,16 +522,8 @@ static bool shadow_build_copy(const CANPacket_t *stock, const CANPacket_t *op, u
   return built;
 }
 
-// Both copies decide, as for the race frame.
 bool safety_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
-  CANPacket_t out_b = *out;
-  current_copy = &safety_b;
-  bool built_b = shadow_build_copy(stock, op, op_age_us, &out_b);
-  current_copy = &safety_a;
-  bool built = shadow_build_copy(stock, op, op_age_us, out);
-  bool same = (built == built_b);
-  (void)safety_redundancy_check(same);
-  return built && same;
+  return slot_build_both(shadow_build_copy, stock, op, op_age_us, out);
 }
 
 int safety_fwd_hook(int bus_num, int addr) {

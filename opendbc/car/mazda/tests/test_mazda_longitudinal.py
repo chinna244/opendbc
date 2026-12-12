@@ -39,28 +39,32 @@ def test_request_is_bus_0_crz_info_at_50hz(cc, cs):
 
 
 def lead_requests(cc, cs, n, **kwargs):
+  """The lead requests sent over n frames, raw."""
   sent = []
   for _ in range(n):
     sent.extend(step_long(cc, cs, **kwargs))
-  return [parse_frame(CRZ_CTRL, d) for d in frames(sent, CRZ_CTRL)]
+  return frames(sent, CRZ_CTRL)
+
+
+def lead(cc, cs, n, **kwargs):
+  """The last lead request over n frames: (RADAR_HAS_LEAD, RADAR_LEAD_RELATIVE_DISTANCE)."""
+  req = parse_frame(CRZ_CTRL, lead_requests(cc, cs, n, **kwargs)[-1])
+  return req["RADAR_HAS_LEAD"], req["RADAR_LEAD_RELATIVE_DISTANCE"]
 
 
 def test_lead_request_carries_only_the_lead(cc, cs):
   """The panda takes only RADAR_HAS_LEAD and RADAR_LEAD_RELATIVE_DISTANCE from it (mazda_shadow_build)."""
-  sent = []
-  for _ in range(seconds(1.0)):
-    sent.extend(step_long(cc, cs, lead_visible=True, cruise_engaged=True, v_ego=10.))
-  assert frames(sent, CRZ_CTRL)[-1] == bytes([0, 0, 0x80, 2 << 5, 0, 0, 0, 0])
+  req = lead_requests(cc, cs, seconds(1.0), lead_visible=True, cruise_engaged=True, v_ego=10.)[-1]
+  assert req == bytes([0, 0, 0x80, 2 << 5, 0, 0, 0, 0])
 
 
 def test_lead_request_follows_the_lead_icon(cc, cs):
   """The dash lead shows and hides with the teardown's LeadIcon hysteresis, 3 behind a stopped lead."""
-  assert lead_requests(cc, cs, seconds(0.4), lead_visible=True, v_ego=10.)[-1]["RADAR_HAS_LEAD"] == 0
-  assert lead_requests(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.)[-1]["RADAR_LEAD_RELATIVE_DISTANCE"] == 2
-  assert lead_requests(cc, cs, seconds(0.2), lead_visible=True, standstill=True)[-1]["RADAR_LEAD_RELATIVE_DISTANCE"] == 3
-  assert lead_requests(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.)[-1]["RADAR_HAS_LEAD"] == 1
-  req = lead_requests(cc, cs, seconds(0.2), lead_visible=False, v_ego=10.)[-1]
-  assert (req["RADAR_HAS_LEAD"], req["RADAR_LEAD_RELATIVE_DISTANCE"]) == (0, 0)
+  assert lead(cc, cs, seconds(0.4), lead_visible=True, v_ego=10.) == (0, 0)
+  assert lead(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.) == (1, 2)
+  assert lead(cc, cs, seconds(0.2), lead_visible=True, standstill=True) == (1, 3)
+  assert lead(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.) == (1, 2)
+  assert lead(cc, cs, seconds(0.2), lead_visible=False, v_ego=10.) == (0, 0)
 
 
 def test_lead_request_goes_out_disengaged(cc, cs):

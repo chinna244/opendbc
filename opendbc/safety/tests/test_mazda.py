@@ -368,10 +368,14 @@ def radar_emergency_msg(packer, bits, checksum=crz_info_checksum, **kwargs):
   return make_msg(0, 0x21b, 8, bytes(dat))
 
 
-def race_build(safety, stock, op, age_us=0):
+def race_build(safety, stock, op, age_us=0, build="safety_race_build"):
   out = libsafety_py.ffi.new('CANPacket_t *')
-  built = safety.safety_race_build(stock, op, age_us, out)
+  built = getattr(safety, build)(stock, op, age_us, out)
   return built, bytes(out[0].data[0:8])
+
+
+def shadow_build(safety, stock, op, age_us=0):
+  return race_build(safety, stock, op, age_us, build="safety_shadow_build")
 
 
 class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafetyTest):
@@ -415,9 +419,8 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def _shadow(self, radar_distance, op_distance, age_us=0, **radar):
     stock, op = self._crz_ctrl(radar_distance, **{**self.RADAR_CRZ_CTRL, **radar}), self._crz_ctrl(op_distance)
-    out = libsafety_py.ffi.new("CANPacket_t *")
-    built = self.safety.safety_shadow_build(stock, op, age_us, out)
-    return built, bytes(stock[0].data[0:8]), bytes(out[0].data[0:8])
+    built, out = shadow_build(self.safety, stock, op, age_us)
+    return built, bytes(stock[0].data[0:8]), out
 
   def test_shadow_slot(self):
     slot = self.safety.safety_shadow_slot()
@@ -443,16 +446,6 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         if built:
           self.assertEqual(bytes(expect), out, (radar_dist, op_dist))
 
-  def test_the_radars_stop_and_go_phase_stays_while_both_have_a_lead(self):
-    self._engage()
-    self.assertFalse(self._shadow(4, 2)[0])
-    built, _, out = self._shadow(0, 3)
-    self.assertTrue(built)
-    self.assertEqual((0x80, 3), (out[2] & 0x80, out[3] >> 5))
-    built, _, out = self._shadow(4, 0)
-    self.assertTrue(built)
-    self.assertEqual((0, 0), (out[2] & 0x80, out[3] >> 5))
-
   def test_no_copy_unless_openpilot_has_the_car(self):
     self.assertFalse(self._shadow(0, 2)[0])
     self._engage()
@@ -475,15 +468,16 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_only_crz_ctrl_is_copied(self):
     self._engage()
-    out = libsafety_py.ffi.new("CANPacket_t *")
-    self.assertFalse(self.safety.safety_shadow_build(self._radar(), self._crz_ctrl(2), 0, out))
-    self.assertFalse(self.safety.safety_shadow_build(self._crz_ctrl(0, **self.RADAR_CRZ_CTRL), self._accel_msg(0.), 0, out))
-    self.assertFalse(self.safety.safety_shadow_build(self._crz_ctrl(0, **self.RADAR_CRZ_CTRL), self._crz_ctrl(7), 0, out))
     stock_msg, op_msg = self._crz_ctrl(0, **self.RADAR_CRZ_CTRL), self._crz_ctrl(2)  # held: the packet's memory goes with it
     stock, op = bytes(stock_msg[0].data[0:8]), bytes(op_msg[0].data[0:8])
-    self.assertTrue(self.safety.safety_shadow_build(make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 8, op), 0, out))
-    self.assertFalse(self.safety.safety_shadow_build(make_msg(0, 0x21c, 7, stock[:7]), make_msg(0, 0x21c, 8, op), 0, out))
-    self.assertFalse(self.safety.safety_shadow_build(make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 7, op[:7]), 0, out))
+    for name, s, o, built in (("both", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 8, op), True),
+                              ("stock_addr", self._radar(), make_msg(0, 0x21c, 8, op), False),
+                              ("op_addr", make_msg(0, 0x21c, 8, stock), self._accel_msg(0.), False),
+                              ("op_distance", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(7), False),
+                              ("stock_len", make_msg(0, 0x21c, 7, stock[:7]), make_msg(0, 0x21c, 8, op), False),
+                              ("op_len", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 7, op[:7]), False)):
+      with self.subTest(case=name):
+        self.assertEqual(built, shadow_build(self.safety, s, o)[0])
 
   def test_no_shadow_in_a_mode_without_a_slot(self):
     self.safety.set_safety_hooks(CarParams.SafetyModel.noOutput, 0)
