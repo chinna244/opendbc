@@ -1119,6 +1119,17 @@ class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelS
     self.assertFalse(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex("0227010000000000"))))
     self.assertFalse(self._tx(common.make_msg(2, 0x764, 8, bytes.fromhex("023e800000000000"))))
 
+  def test_programming_session_only_at_a_standstill(self):
+    # the programming session silences the radar and its AEB: never while moving; waking it and keeping it quiet
+    # once silenced are allowed any time
+    programming, default, tester_present = "0210020000000000", "0210010000000000", "023e800000000000"
+    for speed, moving in ((0, False), (0.1, False), (0.11, True), (20, True)):
+      with self.subTest(speed=speed):
+        self._rx(self._speed_msg(speed))
+        self.assertEqual(not moving, self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(programming))))
+        self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(default))))
+        self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(tester_present))))
+
   def test_crz_ctrl_active_gated_on_controls(self):
     for bus in (0, 2):
       self.safety.set_controls_allowed(False)

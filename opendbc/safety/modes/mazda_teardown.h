@@ -156,10 +156,12 @@ static bool mazda_teardown_tx_blocked(const CANPacket_t *msg) {
   }
 
   if (msg_matches(msg, MAZDA_RADAR_UDS, MAZDA_MAIN)) {
-    // Allow tester-present and default/programming session control only.
+    // Allow tester-present and session control only. The programming session silences the radar, and its AEB with
+    // it, so it is taken only at a standstill (radar_session.py asks only then); the default session, which wakes
+    // the radar, any time.
     bool tester_present = (msg->data[0] == 0x02U) && (msg->data[1] == 0x3eU) && (msg->data[2] == 0x80U);
     bool session_control = (msg->data[0] == 0x02U) && (msg->data[1] == 0x10U) &&
-                           ((msg->data[2] == 0x01U) || (msg->data[2] == 0x02U));
+                           ((msg->data[2] == 0x01U) || ((msg->data[2] == 0x02U) && !safety.vehicle_moving));
     if (!tester_present && !session_control) {
       blocked = true;
     }

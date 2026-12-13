@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 730 tests, 3218426 calls
+# 731 tests, 3218444 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -397,7 +397,8 @@ be1394b918932c0e opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafet
 87054cbef6a20d78 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_prev_gas
 64c65e34893b92a6 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_prev_user_brake
 243b5feb1b246147 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_prev_user_regen
-c1a133d35eb8f18a opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_radar_uds_allowlist
+5b04df3a2767955b opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_programming_session_only_at_a_standstill
+08eb9ccdba8fbd6e opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_radar_uds_allowlist
 60efa9c672bfd7f6 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_realtime_limits
 07b8642dc9538f2c opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_relay_malfunction
 9c7621e82daa3cbb opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_reset_driver_torque_measurements
@@ -700,7 +701,7 @@ f30044682c30881a opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[90
 7c0b9b7a6f1939c4 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[90-1]
 e81569923bdc3888 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[1-0]
 2ee66128d4877127 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[1-1]
-6cfdaf725239da4c opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[65-0]
+0d1b81a22988705a opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[65-0]
 b98af0f5e01d046d opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[65-1]
 22500bc700a82b1c opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[17-0]
 e0a9f940210a3fb7 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[17-1]
@@ -717,8 +718,8 @@ b3956e8f8b9911a3 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[89
 a3b5d993a28ed8a5 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[3-0]
 b6131f6dbdc7b843 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[3-1]
 d1bfa6db68f55201 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[67-0]
-35265e896737587e opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[67-1]
-27353e9329bd7c34 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[19-0]
+b32e3bc0019437c3 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[67-1]
+c27f7b666e1fe3a7 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[19-0]
 113f9ecaccb3b665 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[19-1]
 5df5e98f2bea6b49 opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[83-0]
 f5d0fdde22d9e25f opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[83-1]
