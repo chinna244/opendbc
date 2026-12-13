@@ -221,6 +221,8 @@ typedef struct {
 // beacon frame starts and that beats the sender's. The panda tracks the sender's and the beacon's schedules and, when the
 // sender's frame would get in just ahead of the beacon, holds the bus with hold_addr frames until the beacon is seen (the
 // panda's race.h).
+// The panda sends the hold frames without safety_tx_hook, so the core checks the slot when the mode is set (safety.h
+// race_slot_checked).
 typedef struct {
   uint32_t addr;
   uint8_t bus;
@@ -441,6 +443,7 @@ typedef struct {
   uint16_t current_safety_mode;
   uint16_t current_safety_param;
   const safety_hooks *current_hooks;
+  const RaceSlot *race_slot_checked;  // the race slot set_safety_hooks checked, the only one offered (safety.h)
   safety_config current_safety_config;
   int alternative_experience;
 

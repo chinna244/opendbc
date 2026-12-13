@@ -505,6 +505,29 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
     self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
 
+  def test_hold_slots_are_checked(self):
+    # the panda sends hold frames without the tx hook, so the core offers a slot only if they are extended, lose to the
+    # beacon and beat the sender (safety.h race_slot_checked)
+    ffi = libsafety_py.ffi
+    for pcm_hold in (False, True):
+      self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | (MazdaSafetyFlags.PCM_HOLD if pcm_hold else 0))
+      slot = self.safety.safety_race_slot()
+      self.assertEqual(slot, self.safety.safety_a.setup.race_slot_checked)
+      self.assertEqual(slot, self.safety.safety_b.setup.race_slot_checked)
+    fields = [f for f, _ in ffi.typeof("RaceSlot").fields]
+
+    def check(**changes):
+      s = ffi.new("RaceSlot *", {f: getattr(slot, f) for f in fields} | changes)
+      return self.safety.check_race_slot(s) == s
+
+    self.assertTrue(check())
+    self.assertTrue(check(beacon_addr=0x21a))                 # the beacon wins a tie: a standard frame beats an extended one
+    self.assertFalse(check(beacon_addr=0x21b))                # the beacon could not end the hold
+    self.assertFalse(check(hold_addr=0x21b << 18))            # the sender wins a tie
+    self.assertFalse(check(hold_addr=1 << 29))                # not a CAN ID
+    self.assertTrue(check(period_us=0, hold_addr=0x21b << 18))  # no hold, nothing to check
+    self.assertEqual(ffi.NULL, self.safety.check_race_slot(ffi.NULL))
+
   def _moving(self, moving):
     self._rx(self._speed_msg(20 if moving else 0))
 

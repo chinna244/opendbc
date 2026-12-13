@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 733 tests, 3218601 calls
+# 734 tests, 3218638 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -230,6 +230,7 @@ b5de5794862edb07 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 8323e283267285e7 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_heartbeat_engaged_mads_reset_on_request
 05eff35cb23564c8 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_heartbeat_mads_drops_after_three_ticks
 3a14e883d7cda9cf opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_hold_slot_holds_the_bus
+07b0a73acab3ddd0 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_hold_slots_are_checked
 b3933d1a12c5dfb5 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_ignore_frequency_check
 9adcae7d6a783e1d opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_lat_active_false_when_mads_disabled_and_controls_not_allowed
 ffd32a47baf4ce23 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_lat_active_only_with_mads_enabled
@@ -662,7 +663,7 @@ c81af9d3dbc9c060 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::te
 a3a19298a8d09e59 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_mode_change_clears_padding
 c7f9b5597a69da40 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_rx_decision_mismatch
 44d3d5d4c8c9cf9e opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_same_time
-981f8a7673905de5 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_state_mismatch
+5dfa55dd71ce1328 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_state_mismatch
 49ba68116ed7c97e opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_tx_decision_mismatch
 af4c50f3d9bfe2ac opendbc/safety/tests/test_defaults.py::TestMadsModeChange::test_mads_flags_kept_across_mode_change
 22aa97f43264a35f opendbc/safety/tests/test_defaults.py::TestMadsModeChange::test_mads_state_reset_on_mode_change
