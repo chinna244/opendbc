@@ -1,8 +1,10 @@
 """pytest plugin: log every call the tests make into libsafety.
 
 Each call becomes one line: test, function, arguments, return value, arguments after the call, and every
-safety state field (both copies, by name) the call changed. The first call of each test logs the whole state.
-Structs are written field by field, so removing a field changes only the lines where it was set.
+safety state field (both copies, by name) that changed since the last call, or since the test started. Structs
+are written field by field, so a removed or added field shows only where it changes. A write the test makes
+straight into the state shows in the next call's line, unless the call undoes it (a redundancy fault copies a
+over b).
 
 Enabled by BEHAVIOUR_LOCK_TRACE=<path>; lock.py runs it.
 """
@@ -103,14 +105,16 @@ class Proxy:
       return "{" + lay.fields(ffi.buffer(ffi.addressof(v))) + "}"
     return repr(v)
 
-  def _state(self):
+  def _snapshot(self):
     lib, ffi = self._lib, self._ffi
+    return tuple(bytes(ffi.buffer(ffi.addressof(lib, n))) for n in ("safety_a", "safety_b")) + (lib.safety_redundancy_fault,)
+
+  def _state(self):
     lay = self._layout("SafetyCopy")
-    now = tuple(bytes(ffi.buffer(ffi.addressof(lib, n))) for n in ("safety_a", "safety_b")) + (lib.safety_redundancy_fault,)
-    prev = self._prev
+    now, prev = self._snapshot(), self._prev
     object.__setattr__(self, "_prev", now)
-    if prev is None:
-      return f"a:{lay.fields(now[0])} b:{lay.fields(now[1])} fault={now[2]}"
+    if prev is None:  # a call outside any test (collection)
+      return ""
     out = []
     for name, cur, old in (("a", now[0], prev[0]), ("b", now[1], prev[1])):
       if cur != old:
@@ -159,7 +163,7 @@ def pytest_runtest_setup(item):
   _test = item.nodeid
   proxy = getattr(item.config, "_behaviour_lock_proxy", None)
   if proxy is not None:
-    object.__setattr__(proxy, "_prev", None)  # each test starts with the whole state
+    object.__setattr__(proxy, "_prev", proxy._snapshot())  # a test logs what it changes
 
 
 def pytest_unconfigure(config):

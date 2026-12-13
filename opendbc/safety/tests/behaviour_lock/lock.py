@@ -12,7 +12,8 @@ digest unchanged; a change in behaviour shows up as the tests whose digests move
                                    first differing line of each test between two full traces; fields whose path
                                    ends in FIELD are dropped first (e.g. a field a change removed)
 
-To see what a change did, record a trace on the tree before and after it and diff them.
+To see what a change did, record a trace on the tree before and after it and diff them. A test starts from the
+state the test before it left, so removing or renaming a test can change the next test's first call.
 """
 import argparse
 import hashlib
