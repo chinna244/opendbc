@@ -342,20 +342,6 @@ class TestRaceMonitor:
     ret, _ = self.drive(CI, CarControllerParams.RACE_RADAR_TAKEN_WINDOW_T + 0.05, race_accel=0.5, echo=0.5, start=n)
     assert not ret.accFaulted
 
-  def test_a_loss_is_kept_for_the_drive(self):
-    # selfdrived stores an unverified engine part on it (long_mode.RACE_LOST_PARAM), so it outlasts the fault
-    CI = car_interface(alpha_long=True)
-    ret, n = self.drive(CI, 1.0, race_accel=0.5, echo=0.5)
-    assert not CI.CS.race_lost
-    ret, n = self.drive(CI, 0.1, race_accel=0.5, echo=-0.4, start=n)
-    ret, _ = self.drive(CI, CarControllerParams.RACE_RADAR_TAKEN_WINDOW_T + 0.05, race_accel=0.5, echo=0.5, start=n)
-    assert not ret.accFaulted and CI.CS.race_lost
-
-  def test_the_inhibit_is_not_a_loss(self):
-    CI = car_interface(alpha_long=True)
-    self.drive(CI, 0.05, race_accel=0.5, echo=0.5, inhibit=1)
-    assert not CI.CS.race_lost
-
   def test_a_partial_loss_faults(self):
     # a late race frame loses some cycles to the radar (PW8G emulation, race 16-19 ms behind)
     CI = car_interface(alpha_long=True)
