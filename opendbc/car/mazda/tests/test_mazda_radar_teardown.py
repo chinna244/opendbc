@@ -418,6 +418,7 @@ class TestLongModeToggle:
     (b'PW8G-188K2-A\x00\x00', False),
     (b'PX2G-188K2-H\x00\x00', True),
     (b'PXFG-188K2-C\x00\x00', True),
+    (b'PW67-188K2-E\x00\x00', True),
   ])
   def test_race_holds_the_bus_unless_denso(self, pcm, hold):
     CP = car_params(alpha_long=True, car_fw=[pcm_fw(pcm)])
@@ -437,6 +438,7 @@ class TestLongModeToggle:
     ([b'PX2G-188K2-H\x00\x00'], True),
     ([b'PX2D-188K2-H\x00\x00'], True),
     ([b'PXFG-188K2-C\x00\x00'], True),
+    ([b'PW67-188K2-E\x00\x00'], True),
     ([b'PX2-188K2\x00'], False),
     ([b'PW8G-188K2-A', b'PYFB-188K2-A'], False),  # every engine part must be one of the classes
     ([], False),  # unread
