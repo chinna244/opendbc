@@ -597,19 +597,26 @@ GAS_PRESSED_HOLD = 16
 # PCMs the race has been driven on, each with 99.8 % or more of the PCM's echoes ours (outside gas
 # overrides, where we send none) and no freeze: PW8G-188K2- without the hold, PX2G-188K2-H,
 # PX2D-188K2-H (78 min, route 1542a9aa677a0bcb/000001b6) and PXFG-188K2-C (route
-# 7c735af5fce56485/0000025d) with it. PX2G-188K2-F froze without the hold and is undriven with it.
+# 7c735af5fce56485/0000025d) with it; PW67-188K2-E with it by a user's report, no route yet. PX2G-188K2-F froze
+# without the hold and is undriven with it.
 DENSO_PCM_PREFIXES = (b'PW8G-',)
-# The two PCM classes the race is offered on: Denso PW8G and the PX2 series (PX2G, PX2D, ...). Any other or unread
-# PCM runs alpha long by the radar teardown.
-# fork: PW67 (CX-5 2022 2.5 NA, PW67-188K2-E) added. Its PCM echoes our CRZ_INFO command in 0x21F on 100% of
-# active frames (routes 00000021/00000022, Smart CAN Filter drives), so the race's loss check works there; the race
-# itself is undriven on it. Not a known Denso part, so it gets PCM_HOLD (race_safety_param).
-RACE_PCM_PREFIXES = (b'PW8G-', b'PX2', b'PW67-')
+# The PCM classes the race is verified on: PW8G, PW67, PXFG and the PX2 letter series (PX2G, PX2D, ...; not the
+# CX-9's PX23 / PX24). The race is offered on any read engine part (long_mode.race_offered), unverified outside these.
+RACE_PCM_PREFIXES = (b'PW8G-', b'PW67-', b'PXFG-')
+# Engine parts the race is known not to work on (the PCM takes the radar's command or freezes): not offered there.
+RACE_DENIED_PCM_PREFIXES: tuple[bytes, ...] = ()
 
 
 def race_pcm(engine_fw: list[bytes]) -> bool:
-  """Every engine part reads as PW8G-*, PX2*-* or PW67-*."""
-  return bool(engine_fw) and all(fw.startswith(RACE_PCM_PREFIXES) and fw[4:5] == b'-' for fw in engine_fw)
+  """Every engine part reads as PW8G-*, PW67-*, PXFG-* or PX2<letter>-*: the race is verified on it."""
+  def verified(fw: bytes) -> bool:
+    return fw[4:5] == b'-' and (fw.startswith(RACE_PCM_PREFIXES) or (fw.startswith(b'PX2') and fw[3:4].isalpha()))
+  return bool(engine_fw) and all(verified(fw) for fw in engine_fw)
+
+
+def race_denied(engine_fw: list[bytes]) -> bool:
+  """Any engine part is one the race is known not to work on (RACE_DENIED_PCM_PREFIXES)."""
+  return any(fw.startswith(RACE_DENIED_PCM_PREFIXES) for fw in engine_fw) if RACE_DENIED_PCM_PREFIXES else False
 
 
 def race_safety_param(engine_fw: list[bytes]) -> int:

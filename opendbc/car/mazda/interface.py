@@ -87,8 +87,8 @@ class CarInterface(CarInterfaceBase):
 
     # Alpha long by radar teardown: the radar is silenced over UDS (radar_session.py) and openpilot
     # stands in for it, so there are no radar tracks. Offered wherever the platform has an MRCC radar.
-    # On a PCM the race has been driven on (values.race_pcm) the driver may pick the race instead
-    # (opendbc/sunnypilot/car/mazda/long_mode.py). The EPS gate stays: a stock older EPS cuts lateral
+    # On any engine part openpilot read the driver may pick the race instead, unless the race is known
+    # not to work on it (opendbc/sunnypilot/car/mazda/long_mode.py). The EPS gate stays: a stock older EPS cuts lateral
     # below 45 kph, so stop-and-go would run unsteered. The angle EPS is a steer-to-zero unit in either
     # steering mode, so both modes run under angle steering too.
     ret.alphaLongitudinalAvailable = steer_to_zero and (Bus.radar in DBC[candidate] or g46l_radar)

@@ -18,7 +18,8 @@ from opendbc.car.mazda.carstate import CarState
 from opendbc.car.mazda.tests.conftest import (CRZ_CTRL, CRZ_INFO, DBC_NAME, RADAR_STATIC, car_interface, car_params, frames, packer, pcm_fw,
                                               parse_frame, step, step_teardown)
 from opendbc.car.mazda.values import CarControllerParams, MazdaFlags, MazdaSafetyFlags, race_pcm
-from opendbc.sunnypilot.car.mazda.long_mode import RADAR_MODE_PARAM, RADAR_MODE_RACE, apply_long_mode, race_chosen, race_offered
+from opendbc.sunnypilot.car.mazda.long_mode import RADAR_MODE_PARAM, RADAR_MODE_RACE, apply_long_mode, race_chosen, race_offered, \
+  race_verified
 from opendbc.sunnypilot.car.stock_ecu import StockEcuState
 
 MAIN_OFF_DEBOUNCE_SAMPLES = CarControllerParams.MAIN_OFF_DEBOUNCE_SAMPLES
@@ -414,9 +415,15 @@ class TestLongModeToggle:
     apply_long_mode(CP, {})
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
 
-  @pytest.mark.parametrize("pcm, hold", [(b'PW8G-188K2-A\x00\x00', False), (b'PX2G-188K2-H\x00\x00', True)])
+  @pytest.mark.parametrize("pcm, hold", [
+    (b'PW8G-188K2-A\x00\x00', False),
+    (b'PX2G-188K2-H\x00\x00', True),
+    (b'PXFG-188K2-C\x00\x00', True),
+    (b'PW67-188K2-E\x00\x00', True),
+  ])
   def test_race_holds_the_bus_unless_denso(self, pcm, hold):
     CP = car_params(alpha_long=True, car_fw=[pcm_fw(pcm)])
+    assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.RADAR_RACE
     assert bool(CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.PCM_HOLD) == hold
 
   def test_race_when_chosen(self):
@@ -427,31 +434,50 @@ class TestLongModeToggle:
     assert not CP.flags & MazdaFlags.RADAR_TEARDOWN
     assert not CP.radarUnavailable
 
-  @pytest.mark.parametrize("fw, offered", [
+  @pytest.mark.parametrize("fw, verified", [
     ([b'PW8G-188K2-A\x00\x00'], True),  # Denso
     ([b'PX2G-188K2-H\x00\x00'], True),
     ([b'PX2D-188K2-H\x00\x00'], True),
-    ([b'PXFG-188K2-C\x00\x00'], False),
+    ([b'PXFG-188K2-C\x00\x00'], True),
+    ([b'PW67-188K2-E\x00\x00'], True),
     ([b'PX2-188K2\x00'], False),
+    ([b'PX23-188K2-B\x00\x00'], False),  # the CX-9's, not the PX2 letter series
     ([b'PW8G-188K2-A', b'PYFB-188K2-A'], False),  # every engine part must be one of the classes
     ([], False),  # unread
   ])
-  def test_race_offered_only_on_the_two_pcm_classes(self, fw, offered):
-    assert race_pcm(fw) == offered
+  def test_race_verified_only_on_the_driven_pcm_classes(self, fw, verified):
+    assert race_pcm(fw) == verified
 
   def test_race_offered_from_the_engine_part_alone(self):
     # a CarParams cached by any earlier build: the settings show the radar method before the car starts
     CP = structs.CarParams(brand="mazda", alphaLongitudinalAvailable=True, carFw=[pcm_fw()])
-    assert race_offered(CP)
+    assert race_offered(CP) and race_verified(CP)
     CP.carFw = [pcm_fw(b'PYFB-188K2-A\x00\x00')]
+    assert race_offered(CP) and not race_verified(CP)
+    CP.carFw = []  # unread: nothing to tell the part by
+    assert not race_offered(CP)
+    CP = structs.CarParams(brand="mazda", alphaLongitudinalAvailable=False, carFw=[pcm_fw()])
     assert not race_offered(CP)
 
-  def test_any_other_pcm_runs_the_teardown_whatever_the_param(self):
+  def test_an_unverified_pcm_races_with_the_hold(self):
     CP = car_params(alpha_long=True, car_fw=[pcm_fw(b'PYFB-188K2-A\x00\x00')])
+    param = CP.safetyConfigs[0].safetyParam
+    assert param & MazdaSafetyFlags.RADAR_RACE and param & MazdaSafetyFlags.PCM_HOLD and not param & MazdaSafetyFlags.LONG
+    assert not CP.flags & MazdaFlags.RADAR_TEARDOWN
+
+  def test_a_denied_pcm_runs_the_teardown_whatever_the_param(self, monkeypatch):
+    monkeypatch.setattr("opendbc.car.mazda.values.RACE_DENIED_PCM_PREFIXES", (b'PYFB-',))
+    CP = car_params(alpha_long=True, teardown=True, car_fw=[pcm_fw(b'PYFB-188K2-A\x00\x00')])
     assert not race_offered(CP)
     apply_long_mode(CP, {RADAR_MODE_PARAM: RADAR_MODE_RACE})
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
     assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.LONG
+    # any other part still races
+    assert race_offered(car_params(alpha_long=True, car_fw=[pcm_fw(b'PYFC-188K2-A\x00\x00')]))
+
+  def test_no_pcm_is_denied_yet(self):
+    from opendbc.car.mazda.values import RACE_DENIED_PCM_PREFIXES
+    assert RACE_DENIED_PCM_PREFIXES == ()
 
   def test_teardown_replaces_the_race(self):
     CP = car_params(alpha_long=True, teardown=True)

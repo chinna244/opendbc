@@ -6,11 +6,13 @@ See the LICENSE.md file in the root directory for more details.
 """
 
 from opendbc.car import Bus, structs
-from opendbc.car.mazda.values import DBC, MazdaFlags, MazdaSafetyFlags, race_pcm, race_safety_param
+from opendbc.car.mazda.values import DBC, MazdaFlags, MazdaSafetyFlags, race_denied, race_pcm, race_safety_param
 
 # The driver's choice of how alpha long takes the car, read at car start: the radar teardown (RADAR_MODE_TEARDOWN,
 # the interface's default), which silences the radar over UDS and stands in for it, or the radar race
-# (RADAR_MODE_RACE), still being proven, and offered only on the PCM classes it has been driven on (values.race_pcm).
+# (RADAR_MODE_RACE), still being proven. The race is offered on any engine part openpilot read, except the ones it is
+# known not to work on (values.race_denied): verified on the PCM classes it has been driven on (values.race_pcm),
+# unverified on the rest.
 RADAR_MODE_PARAM = "MazdaRadarMode"
 RADAR_MODE_TEARDOWN = 0
 RADAR_MODE_RACE = 1
@@ -30,8 +32,14 @@ def engine_fw(CP: structs.CarParams) -> list[bytes]:
 
 def race_offered(CP: structs.CarParams) -> bool:
   """From the engine part in carFw, not a flag, so the settings show it from a CarParams any build cached: right
-  after an install, before the car starts."""
-  return CP.brand == "mazda" and CP.alphaLongitudinalAvailable and race_pcm(engine_fw(CP))
+  after an install, before the car starts. Any read part the race is not known to fail on."""
+  fw = engine_fw(CP)
+  return CP.brand == "mazda" and CP.alphaLongitudinalAvailable and bool(fw) and not race_denied(fw)
+
+
+def race_verified(CP: structs.CarParams) -> bool:
+  """The race has been driven on this engine part's class (values.race_pcm)."""
+  return race_pcm(engine_fw(CP))
 
 
 def apply_long_mode(CP: structs.CarParams, params_dict: dict[str, str]) -> None:
