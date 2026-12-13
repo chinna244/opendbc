@@ -397,7 +397,7 @@ class TestMainOffDebounce:
     import os
     import re
     import opendbc.safety
-    header = open(os.path.join(os.path.dirname(opendbc.safety.__file__), "modes", "mazda.h")).read()
+    header = open(os.path.join(os.path.dirname(opendbc.safety.__file__), "modes", "mazda_teardown.h")).read()
     samples = int(re.search(r"#define MAZDA_MAIN_OFF_DEBOUNCE\s+(\d+)U", header).group(1))
     assert samples == MAIN_OFF_DEBOUNCE_SAMPLES
 

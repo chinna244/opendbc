@@ -19,7 +19,7 @@ RETIRED_PARAMS = (4,)
 
 class TestMazdaSafetyParams(unittest.TestCase):
   def test_flags_match_the_safety_model(self):
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modes", "mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modes", "mazda_common.h")) as f:
       defines = {m[1]: int(m[2]) for m in re.finditer(r"#define MAZDA_PARAM_(\w+) (\d+)U", f.read()) if not m[1].startswith("SP_")}
     self.assertEqual({f.name: f.value for f in MazdaSafetyFlags}, defines)
     values = list(defines.values()) + list(RETIRED_PARAMS)

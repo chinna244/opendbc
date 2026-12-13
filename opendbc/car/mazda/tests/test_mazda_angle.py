@@ -420,7 +420,7 @@ class TestFeedback:
     # the panda's 36 ms is on its own clock; the host's window must not trip on 43 ms of delivery jitter
     # (honda_review RESPONSE 5) on top of it, and is no tighter rule: the panda still decides
     import re
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../safety/modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../safety/modes/mazda_angle.h")) as f:
       m = re.search(r"#define MAZDA_ANGLE_FB_MAX_AGE\s+(\d+)U", f.read())
     assert m is not None
     max_age_us = int(m.group(1))
@@ -1084,9 +1084,9 @@ class TestRevision24:
     assert angle.PLAN_LEAD_FIRMWARES == frozenset(angle.FIRMWARES)
 
   def test_pair_matches_the_panda(self):
-    # mazda.h's pair is the same, one named constant each
+    # mazda_angle.h's pair is the same, one named constant each
     import re
-    with open(os.path.join(os.path.dirname(angle.__file__), "../../safety/modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(angle.__file__), "../../safety/modes/mazda_angle.h")) as f:
       src = f.read()
     assert {n: int(v, 16) for n, v in re.findall(r"#define (MAZDA_ANGLE_CAL_ID\w*)\s+0x([0-9A-F]{4})U", src)} == \
       {"MAZDA_ANGLE_CAL_ID": angle.CAL_ID}

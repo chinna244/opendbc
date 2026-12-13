@@ -295,7 +295,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
             self.assertEqual(ok, self._drive(start + sign * step), (speed, sign, start, step))
     # and the cap is the sender's: 250 deg/s, 0.1 deg units, 100 Hz
     self.assertEqual(RATE_MAX, round(angle.MAX_ANGLE_RATE_DEG_S * angle.DT_CTRL * angle.DEG_TO_CAN))
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       self.assertIn(f"#define MAZDA_ANGLE_RATE_MAX     {RATE_MAX} ", f.read())
 
   def test_rate_cap_is_drive_only(self):
@@ -1008,7 +1008,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertTrue(self._drive(0, increment_timer=False))
 
   def test_speed_age_define(self):
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       self.assertIn("#define MAZDA_ANGLE_SPEED_MAX_AGE 50000U", f.read())
 
   def test_gate_no_meas_ever(self):
@@ -1318,7 +1318,7 @@ class TestSpecRow(unittest.TestCase):
     self.assertEqual(row["max_angle"], angle.PANDA_MAX_ANGLE)
     self.assertEqual(row["frequency"], angle.PANDA_FREQUENCY)
     self.assertEqual(row["angle_deg_to_can"], angle.DEG_TO_CAN)
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       src = f.read()
     self.assertIn(f".slip_factor = {row['slip_factor']!r}f,", src)
     self.assertIn(f".steer_ratio = {row['steer_ratio']}f,", src)
