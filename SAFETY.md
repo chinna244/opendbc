@@ -37,6 +37,8 @@ are in panda's `tests/test_race.py`.
 
   Both safety copies evaluate the slot and build hooks, and a frame goes out only when they agree
   (`test_copies_that_offer_different_slots_offer_none`, `test_copies_that_build_differently_send_nothing`).
+- `set_safety_hooks` checks a race slot's hold frames once (`race_slot_checked`): they must lose arbitration to the
+  receiver's beacon and beat the sender. Only the slot that passed is ever offered (`test_hold_slots_are_checked`).
 
 ## Stock mode (no bits)
 
@@ -63,7 +65,7 @@ and the radar's latest frame. Tests are in `TestMazdaRadarRaceSafety`.
 | Only while controls are allowed, the radar reports ACC active, and openpilot's request is well formed and in range. | `test_a_malformed_request_never_races`, `test_the_hand_back_ends_with_the_radar_or_a_disengage` |
 | Every byte except the accel and openpilot's standstill bits is the radar's; the checksum is the radar's, moved by the bytes that changed. | `test_a_fresh_request_races_as_sent`, `test_the_radars_hold_keeps_its_own_bits` |
 | A request older than 60 ms races on for up to 1 s while moving, as min(openpilot, radar). At a standstill it lasts until controls drop, as min(openpilot, radar, -0.6), with the hold bits. | `test_a_stale_request_hands_back_the_lesser_command`, `test_the_hand_back_lasts_a_second_moving_and_through_a_standstill` |
-| Under the driver's gas, braking is capped at the radar's own (none if the radar isn't braking), and no stop bits. | `test_no_more_braking_than_the_radar_under_gas`, `test_no_stop_bits_against_the_gas` |
+| Under the driver's gas, openpilot's accel still races, with braking capped at the radar's own (none if the radar isn't braking), and no stop bits. On purpose: see 3 below. | `test_no_more_braking_than_the_radar_under_gas`, `test_no_stop_bits_against_the_gas` |
 | The radar's hard braking (below -3.5) always goes through. | `test_the_radars_hard_braking_goes_through` |
 | Any radar frame that isn't the known ACC-only pattern counts as an emergency: the race frame is the radar's, every byte, with the harder of the two accels. | `test_an_emergency_frame_is_the_radars_but_for_accel_and_counter`, `test_an_emergency_takes_the_harder_accel` |
 | No race without the param, in another mode, or under a relay malfunction. | `test_no_race_without_the_race_param`, `test_no_race_under_a_relay_malfunction` |
@@ -84,7 +86,7 @@ These frames go out without passing `safety_tx_hook`:
 |---|---|---|
 | race frame (0x21B) | `mazda_race_build` | both safety copies |
 | dash lead copy (0x21C) | `mazda_shadow_build` | both safety copies |
-| hold frames (`0x21A << 18`, extended, 8 zero bytes) | panda `race_hold_frame` | **nothing** (see 1 below) |
+| hold frames (`0x21A << 18`, extended, 8 zero bytes) | panda `race_hold_frame`, from the slot | the slot, by the core when the mode is set (see 1 below) |
 
 ## Radar teardown (`LONG`)
 
@@ -94,7 +96,7 @@ camera's AEB (0x25D) is never touched in any mode. Tests are in `TestMazdaRadarT
 
 | Rule | Test |
 |---|---|
-| UDS: only tester present (3E 80) and session control 01/02, on the radar's address and bus. | `test_radar_uds_allowlist` |
+| UDS: only tester present (3E 80) and session control, on the radar's address and bus. The default session (01) any time; the programming session (02), which silences the radar, only at a standstill. | `test_radar_uds_allowlist`, `test_programming_session_only_at_a_standstill` |
 | Replaced radar frames must match captured patterns; CRZ_INFO is stock standby byte for byte, or an accel checked like any longitudinal port. | `test_stock_crz_info_standby_is_byte_exact`, `test_unexpected_radar_tracks_blocked` |
 | Cruise state comes from PEDALS (CRZ_CTRL is gone); controls arm only on an engage button inside a 10-frame window, and cancel exits at once. | `test_cruise_without_button_never_arms`, `test_button_window_expires`, `test_cancel_exits_controls_at_once` |
 | Main off lands after a 10-frame debounce. | `test_main_off_lands_after_the_debounce` |
@@ -119,38 +121,54 @@ The EPS's telemetry is read through `rx_unchecked`: when it is missing, DRIVE st
 
 Nothing here is fixed yet unless it says so.
 
-1. **Hold frames bypass safety.** The panda driver builds them from the slot's `hold_addr`, and nothing in safety
-   approves, counts or limits them: up to 24 frames, holding the bus for up to 4 ms, each time a hold runs. The mode
-   should build or approve them, as it does the dash lead copy, or at least check at init that the ID is extended and in
-   no rx check or TX list.
+1. **Hold frames skip `safety_tx_hook`.** The panda sends them from its CAN interrupt, where running both copies of the
+   hook for each frame would eat into a hold timed in microseconds. Each frame is fully set by the race slot, and the
+   core checks that slot when the mode is set. But the hold's limits (at most 24 frames and 4 ms each time) are the
+   panda's (`race_bus_hold.h`), not safety's.
 2. **The hold delays every frame above 0x21A** on the powertrain bus while it runs, and transmit pause is off on that
    bus. We count hold hits and misses, but haven't listed which ECUs' frames wait, or how much delay their receivers
    tolerate.
-3. **The race keeps openpilot's accel during a gas press.** Upstream allows only the inactive value then
-   (`get_longitudinal_allowed`). We cap braking at the radar's and let positive accel through, relying on the PCM's own
-   pedal arbitration (read from its firmware). This departs from the common rule on purpose.
+3. **The race keeps openpilot's accel during a gas press, on purpose.** Upstream allows only the inactive value then
+   (`get_longitudinal_allowed`). We cap braking at the radar's and let positive accel through, because the PCM
+   arbitrates the pedal itself, as it does for stock cruise:
+   - It drives the larger of the pedal's and the cruise demand (PX2G `FUN_092da3bc`, `FUN_092fdc34`; PW8G
+     `FUN_091293e4`, capped by the speed limiter).
+   - It clears BRAKE_REQUEST while the pedal's demand is larger or the pedal is past 90 %, and never sets it above
+     60 % pedal.
+   - Stock keeps its command through a press (route `98673c0899e64dff/0000019c` t+60: the PCM echoed the radar's
+     -0.24 while the driver gained 5 km/h).
+   - Dropping the race for a press handed the car to the radar and back on every flicker of the pedal
+     (`7c735af5fce56485/00000260` t+320.9).
+
+   The evidence is in the comment above `mazda_race_allowed`.
 4. **AEB under the race depends on the panda copying the radar's frame correctly.**
    - The ACC-only pattern comes from the Mazda 6 radar's firmware and 81 h of logs; the CX-5 radar's firmware wasn't
      available.
    - A missed race frame costs the brake ECU one radar frame (20 ms).
-   - The checksum check was only ever verified on ACC frames. If emergency frames sum differently, the rx check fails
-     and controls drop, so the radar's frames go through untouched. That fails safe, but openpilot would disengage
-     during AEB. A capture of an emergency frame would settle it.
+   - The logs hold four of the radar's pre-AEB warnings (CRZ_CTRL `FCW_DISPLAY` 3, `FCW_ALARM` 7, 0.4 s each), all
+     with cruise off. Through each, CRZ_INFO kept the plain pattern and its checksum, and the warning was only in
+     CRZ_CTRL, which the dash copy passes through untouched.
+   - No log has the radar braking. If its emergency frames sum differently, the rx check fails and controls drop, so
+     the radar's frames go through untouched. That fails safe, but openpilot would disengage during AEB.
 5. **No timeout at a standstill.** With openpilot quiet, the race holds the car stopped for as long as controls stay
    allowed. It's intended, but the exits (brake, cancel, controls lost, mode change) should be tested together.
-6. **Teardown sends UDS from the car's safety mode at any time,** including the programming session, which turns the
-   radar's AEB off, while driving. Upstream's ECU disables (`disable_ecu`) run before pandad switches to the car's mode.
-   The relay check is also off for every replaced radar address, so the panda wouldn't notice the radar coming back.
+6. **Teardown sends UDS from the car's safety mode,** where upstream's ECU disables (`disable_ecu`) run before pandad
+   switches to the car's mode. The programming session, which turns the radar's AEB off, is now refused while moving.
+   The relay check is still off for every replaced radar address, so the panda wouldn't notice the radar coming back.
 7. **`EPS_HW` is on for every Mazda,** with 1.65 times upstream's max torque. The EPS measurements behind it belong next
    to the code.
-8. **Mutation testing leaves 10 gaps**, all in our files: the angle feedback gate's streak, restart and lost-frame
-   counters at the wrap; the ACC-only pattern's bit 40; and four exact boundaries (openpilot's accel of 1 raw for the
-   radar's release, `accel <= 0` for the stop bits, the 3 km/h stop-bit speed, a lead distance of 6 in the dash copy).
-   Seven more survivors can't be detected by any test (the value they change is pinned or unused).
-9. Out of scope here, but in the same branch: Volkswagen MEB changes. They should be split out before a review.
+8. **Mutation testing leaves 9 survivors**, all in our files, and no test can catch them: each changes a value that is
+   pinned, saturated or unused.
+9. Out of scope here: Volkswagen MEB changes are in the same branch and stay there.
 
-Fixed while writing this: the bench probe (bit 32 and the panda's USB requests 0xaa to 0xac) is gone; teardown on the
-angle EPS had no tests; a comment said the race frame goes out 4 ms after the radar's (the delay is 0).
+Fixed while writing this:
+- the bench probe (bit 32 and the panda's USB requests 0xaa to 0xac) is gone;
+- teardown on the angle EPS had no tests;
+- a comment said the race frame goes out 4 ms after the radar's (the delay is 0);
+- the programming session was allowed while moving;
+- nothing checked the hold frames' slot;
+- eight mutants survived that tests now catch (the angle gate's lost frame next to the counter wrap and its pages,
+  the ACC-only pattern's bit 40, and four exact boundaries).
 
 ## How it is checked
 
@@ -170,3 +188,7 @@ make into libsafety (3.2 M calls), with the state fields each call changed, and 
   without it, call for call.
 - In the panda, splitting `race.h` left the preprocessed firmware's definitions identical, except `race_cur_slot`,
   now declared in `race_declarations.h`.
+
+Behaviour changes show up the same way. The standstill rule for the programming session changed only the UDS
+allowlist test and fuzz cases with `LONG`. The hold check changed no call, only how many bytes the redundancy test
+flips (the setup struct gained a field).
