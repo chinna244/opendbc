@@ -416,7 +416,9 @@ class AccelShaper:
   def update(self, long_active: bool, plan_accel: float, accel_last: float, sm: StandstillHold,
              standstill: bool, body_hold: bool, v_ego: float, gear_box: int = 0, a_ego: float = 0.,
              lead_visible: bool = True, gas_pressed: bool = False, long_engaged: bool = False,
-             steer_angle: float = 0., v_set: float = 0., friction_braking: bool = False) -> float:
+             steer_angle: float = 0., v_set: float = 0., friction_braking: bool = False, override: bool = False) -> float:
+    """override: the race only (the teardown leaves long_active low through a press): the driver's gas holds control
+    while our request still races (upstream's design), so the handover and lift-off see it as the teardown would."""
     # Each release is one bounded attempt, so a DSC that keeps braking is not leaned on.
     if not (friction_braking and long_active) or plan_accel < 0.:
       self.brake_release_frames = 0
@@ -437,7 +439,8 @@ class AccelShaper:
     elif not long_active or plan_accel > 0. or v_ego >= CarControllerParams.LAND_SPEED:
       self.land_armed = True
     self._update_kick(long_active, plan_accel, v_ego, v_set, lead_visible)
-    climb = self._update_handover(long_engaged, long_active, standstill, v_ego, a_ego, lead_visible, gas_pressed, plan_accel)
+    climb = self._update_handover(long_engaged, long_active and not override, standstill, v_ego, a_ego, lead_visible, gas_pressed,
+                                  plan_accel)
     if sm.just_released:
       # Never-latched stops relax in one frame; latched holds ramp from the relaxed command.
       self.release_ramp = CarControllerParams.ACCEL_HOLD_LATCHED if sm.latched_release else \

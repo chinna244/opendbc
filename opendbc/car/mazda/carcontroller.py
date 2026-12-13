@@ -540,7 +540,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     accel = self.accel_shaper.update(long_active, accel_req, self.accel_last, sm, CS.out.standstill,
                                      CS.body_hold, CS.out.vEgoRaw, CS.gear_box, CS.out.aEgo,
                                      CC.hudControl.leadVisible, CS.out.gasPressed, long_active,
-                                     CS.out.steeringAngleDeg, CC.hudControl.setSpeed, CS.friction_braking)
+                                     CS.out.steeringAngleDeg, CC.hudControl.setSpeed, CS.friction_braking,
+                                     override=bool(CC.cruiseControl.override))
     if not on_radar:
       self.accel_last = accel
 

@@ -432,3 +432,43 @@ def test_command_slew_is_rate_limited(cc, cs):
 
 def _build(v_ego):
   return float(np.interp(v_ego, CarControllerParams.ACCEL_BUILD_BP, CarControllerParams.ACCEL_BUILD_V))
+
+
+def test_race_lift_off_arms_the_handover_and_the_gentle_brake(cc, cs):
+  """fork: through a gas override the race keeps racing (long_active high), so the shaper is told of the override:
+  a rolling lift-off with no lead climbs back to the pull the car had and builds a mild brake gently, as on the teardown."""
+  assert cc.accel_shaper.race
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=0.3, cruise_engaged=True, v_ego=15., a_ego=0.6, lead_visible=False)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, long_active=False, enabled=True, accel=0.3, gas=True, cruise_engaged=True, v_ego=15., a_ego=0.6,
+              lead_visible=False)
+  step_long(cc, cs, accel=0.3, cruise_engaged=True, v_ego=15., a_ego=0.6, lead_visible=False)
+  assert cc.accel_shaper.handover_climb
+  assert cc.accel_shaper.liftoff_frames > 0
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_race_handover_state_follows_the_teardown(seed):
+  """fork: the race's handover and lift-off state equals the teardown's frame for frame, the race told of the override
+  (long_active stays high) where the teardown sees long_active low."""
+  rng = np.random.default_rng(seed)
+  race, tear = AccelShaper(race=True), AccelShaper(race=False)
+  race_sm, tear_sm = StandstillHold(commit_stop=False), StandstillHold(commit_stop=False)
+  last_r = last_t = 0.
+  engaged, gas, v = True, False, 10.
+  for k in range(3000):
+    engaged ^= bool(rng.random() < 0.003)
+    gas = bool(rng.random() < 0.3) if rng.random() < 0.05 else gas
+    v = float(np.clip(v + rng.normal(0., 0.1), 0., 30.))
+    standstill = v < 0.05
+    plan, a_ego, lead = float(rng.uniform(-2., 1.5)), float(rng.uniform(-1., 1.5)), bool(rng.random() < 0.3)
+    override = engaged and gas
+    for sm in (race_sm, tear_sm):
+      sm.update(engaged, False, standstill, plan, False, gas, v_ego=v)
+    last_r = race.update(engaged, plan, last_r, race_sm, standstill, False, v, 4, a_ego=a_ego, lead_visible=lead,
+                         gas_pressed=gas, long_engaged=engaged, override=override)
+    last_t = tear.update(engaged and not gas, plan, last_t, tear_sm, standstill, False, v, 4, a_ego=a_ego, lead_visible=lead,
+                         gas_pressed=gas, long_engaged=engaged)
+    assert (race.handover_frames, race.handover_climb, race.liftoff_frames, race.gas_override) == \
+           (tear.handover_frames, tear.handover_climb, tear.liftoff_frames, tear.gas_override), f"frame {k}"
