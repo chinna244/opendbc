@@ -512,8 +512,8 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     for pcm_hold in (False, True):
       self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | (MazdaSafetyFlags.PCM_HOLD if pcm_hold else 0))
       slot = self.safety.safety_race_slot()
-      self.assertEqual(slot, self.safety.safety_a.setup.race_slot_checked)
-      self.assertEqual(slot, self.safety.safety_b.setup.race_slot_checked)
+      self.assertEqual(slot, self.safety.safety_a.setup.race_slot)
+      self.assertEqual(slot, self.safety.safety_b.setup.race_slot)
     fields = [f for f, _ in ffi.typeof("RaceSlot").fields]
 
     def check(**changes):
@@ -581,7 +581,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   # The CX-5 radar's cruise frames, one of each pattern its ACC-active frames took in drives 000001a5-a9
   # (36,000 frames): cruising, holding a stop, and the release pulse; and whether the radar holds.
-  CX5_CRUISE_FRAMES = (("01ffe230a68006c1", False), ("01ffe200868418ff", True), ("01ffe1ffe68043b6", False))
+  # the radar's logged ACC frames; the last has bit 40 set (byte 5 bit 0, unnamed in the DBC), as 1.2% of them do
+  # (device_routes/tja_cts_route_28), which the brake ECU's checksum and the race's leave out
+  CX5_CRUISE_FRAMES = (("01ffe230a68006c1", False), ("01ffe200868418ff", True), ("01ffe1ffe68043b6", False),
+                       ("01ffe224a6810fc4", False))
 
   def test_the_cx5_radars_cruise_frames_are_not_emergencies(self):
     self._engage()
@@ -599,18 +602,6 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
           # openpilot's accel and stop bits go in, which an emergency never takes
           self.assertEqual(-1024, self._accel_raw(out))
           self.assertEqual((True, True, False), self._stop_bits(out))
-
-  def test_bit_40_is_cruise(self):
-    # bit 40 (byte 5 bit 0, unnamed in the DBC) is set in 1.2% of the radar's logged ACC frames
-    # (device_routes/tja_cts_route_28); the brake ECU's checksum leaves it out, and so does the race's
-    self._engage()
-    self._speed(0)
-    dat = bytes.fromhex("01ffe224a6810fc4")
-    self.assertEqual(crz_info_checksum(dat), dat[7])
-    built, out = self._build(make_msg(0, 0x21b, 8, dat), self._accel_msg(-1.0, stopping=True))
-    self.assertTrue(built)
-    self.assertEqual(-1024, self._accel_raw(out))
-    self.assertEqual((True, True, False), self._stop_bits(out))
 
   def _emergency(self, bits, **kwargs):
     return radar_emergency_msg(self.packer, RADAR_EMERGENCY_BITS[bits], **kwargs)
@@ -937,7 +928,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.safety.set_relay_malfunction(False)
 
   def test_copies_that_offer_different_slots_offer_none(self):
-    self.safety.safety_b.setup.mazda_pcm_hold = True
+    self.safety.safety_b.setup.race_slot = libsafety_py.ffi.NULL
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()  # clears the fault tearDown checks
@@ -1166,9 +1157,9 @@ class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelS
     # the programming session silences the radar and its AEB: never while moving; waking it and keeping it quiet
     # once silenced are allowed any time
     programming, default, tester_present = "0210020000000000", "0210010000000000", "023e800000000000"
-    for speed, moving in ((0, False), (0.1, False), (0.11, True), (20, True)):
+    for speed, moving in ((0, False), (self.STANDSTILL_THRESHOLD, False), (self.STANDSTILL_THRESHOLD + 0.01, True), (20, True)):
       with self.subTest(speed=speed):
-        self._rx(self._speed_msg(speed))
+        self._rx(self._vehicle_moving_msg(speed))
         self.assertEqual(not moving, self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(programming))))
         self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(default))))
         self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(tester_present))))

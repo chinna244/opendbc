@@ -385,33 +385,16 @@ static const safety_hook_config safety_hook_registry[] = {
 #endif
 };
 
-static const RaceSlot *race_slot_copy(void) {
-  const RaceSlot *slot = NULL;
-  if (safety_setup.current_hooks->race_slot != NULL) {
-    slot = safety_setup.current_hooks->race_slot();
-  }
-  return slot;
-}
-
-// The panda sends a slot's hold frames from its CAN interrupt, back to back, without safety_tx_hook: running both copies
-// of the hook for each would eat into a hold timed in microseconds. A hold frame is eight zero bytes, extended, at
-// hold_addr on the slot's bus, so the slot decides all of it. This checks it once, when the mode is set: the hold frames
-// lose arbitration to the receiver's beacon, which ends the hold, and win it over the sender's standard frame (so
-// hold_addr fits 29 bits). The panda caps a hold's length and frame count (race_bus_hold.h RACE_HOLD_MAX_US,
-// RACE_HOLD_QUEUE_MAX). A slot without a hold has nothing to check. Returns the slot if it passes, else NULL.
+// The panda sends a slot's hold frames (eight zero bytes, extended, at hold_addr) without safety_tx_hook, so the slot is
+// checked once, when the mode is set: the hold frames lose arbitration to the receiver's beacon, which ends the hold,
+// and win it over the sender's standard frame. Returns the slot if it passes, else NULL.
 static const RaceSlot *race_slot_checked(const RaceSlot *slot) {
   const RaceSlot *checked = NULL;
   if ((slot != NULL) && ((slot->period_us == 0U) ||
-      ((slot->beacon_addr <= (slot->hold_addr >> 18)) && ((slot->hold_addr >> 18) < slot->addr)))) {
+      ((slot->beacon_addr <= (slot->hold_addr >> 18U)) && ((slot->hold_addr >> 18U) < slot->addr)))) {
     checked = slot;
   }
   return checked;
-}
-
-// The mode's race slot, if it is the one checked when the mode was set.
-static const RaceSlot *race_slot_offered(void) {
-  const RaceSlot *slot = race_slot_copy();
-  return (slot == safety_setup.race_slot_checked) ? slot : NULL;
 }
 
 static int set_hooks_copy(uint16_t mode, uint16_t param) {
@@ -452,7 +435,11 @@ static int set_hooks_copy(uint16_t mode, uint16_t param) {
   safety_setup.current_safety_config.tx_msgs = cfg.tx_msgs;
   safety_setup.current_safety_config.tx_msgs_len = cfg.tx_msgs_len;
   safety_setup.current_safety_config.disable_forwarding = cfg.disable_forwarding;
-  safety_setup.race_slot_checked = race_slot_checked(race_slot_copy());
+  const RaceSlot *slot = NULL;
+  if (safety_setup.current_hooks->race_slot != NULL) {
+    slot = safety_setup.current_hooks->race_slot();
+  }
+  safety_setup.race_slot = race_slot_checked(slot);
   return set_status;
 }
 
@@ -480,9 +467,9 @@ bool safety_tx_hook(CANPacket_t *msg) {
 // The current mode's race slot, or NULL; both copies must offer the same one.
 const RaceSlot *safety_race_slot(void) {
   current_copy = &safety_b;
-  const RaceSlot *slot_b = race_slot_offered();
+  const RaceSlot *slot_b = safety_setup.race_slot;
   current_copy = &safety_a;
-  const RaceSlot *slot = race_slot_offered();
+  const RaceSlot *slot = safety_setup.race_slot;
   const bool same = (slot == slot_b);
   (void)safety_redundancy_check(same);
   return same ? slot : NULL;
@@ -491,7 +478,7 @@ const RaceSlot *safety_race_slot(void) {
 // A mode that offers a slot provides race_build.
 static bool race_build_copy(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
   bool built = false;
-  if ((race_slot_offered() != NULL) && !safety.relay_malfunction) {
+  if ((safety_setup.race_slot != NULL) && !safety.relay_malfunction) {
     built = safety_setup.current_hooks->race_build(stock, op, op_age_us, out);
   }
   return built;

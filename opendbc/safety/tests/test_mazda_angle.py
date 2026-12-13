@@ -505,22 +505,6 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
   def test_gate_counter_wrap_keeps_the_streak(self):
     # 15 -> 1 continues the sequence: two frames after the wrap, 20 ms apart, keep DRIVE fresh once the frame at 15 is past
     # its 36 ms. Read as a break (a 16-count or 0..15 counter), 1 would start the streak over and 2 alone is not enough
-    def frames(after):
-      self._slow()
-      for c in (13, 14, 15):
-        self._fast_ctr(c)
-      for c in after:
-        self._advance(20000)
-        self._rx(self._angle_meas_msg(0))
-        self._fast_ctr(c)
-    self.assertTrue(self._gate_case(lambda: frames((1, 2))))
-    self.assertFalse(self._gate_case(lambda: frames((0, 2))))
-    self.assertTrue(self._gate_case(lambda: frames((2, 3))))   # one missed frame across the wrap: tolerated
-    self.assertFalse(self._gate_case(lambda: frames((3, 4))))
-
-  def test_gate_one_missed_frame_next_to_the_wrap(self):
-    # the missed frame is 15 (14 -> 1) or 2 (1 -> 3): tolerated like any other once the streak is long, so the frame
-    # after the gap renews the window and the next one keeps it
     def frames(before, after):
       self._slow()
       for c in before:
@@ -529,11 +513,12 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._advance(20000)
         self._rx(self._angle_meas_msg(0))
         self._fast_ctr(c)
-    self.assertTrue(self._gate_case(lambda: frames((12, 13, 14), (1, 2))))
-    self.assertTrue(self._gate_case(lambda: frames((14, 15, 1), (3, 4))))
-    # two missed frames are a break
-    self.assertFalse(self._gate_case(lambda: frames((12, 13, 14), (2, 3))))
-    self.assertFalse(self._gate_case(lambda: frames((14, 15, 1), (4, 5))))
+    self.assertTrue(self._gate_case(lambda: frames((13, 14, 15), (1, 2))))
+    self.assertFalse(self._gate_case(lambda: frames((13, 14, 15), (0, 2))))
+    # one missed frame next to the wrap (1, 15 or 2) is tolerated like any other; two are a break
+    for before, after, ok in (((13, 14, 15), (2, 3), True), ((12, 13, 14), (1, 2), True), ((14, 15, 1), (3, 4), True),
+                              ((13, 14, 15), (3, 4), False), ((12, 13, 14), (2, 3), False), ((14, 15, 1), (4, 5), False)):
+      self.assertEqual(ok, self._gate_case(lambda before=before, after=after: frames(before, after)), (before, after))
 
   def test_gate_counter_jump(self):
     # [F9] the receiver contract: a jumped frame (flags right) counts for nothing, either way. The last fresh
