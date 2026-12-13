@@ -25,6 +25,8 @@ from opendbc.car.toyota.values import ToyotaSafetyFlags
 from opendbc.sunnypilot.car.hyundai.enable_radar_tracks import enable_radar_tracks as hyundai_enable_radar_tracks
 from opendbc.sunnypilot.car.hyundai.longitudinal.helpers import LongitudinalTuningType
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
+from opendbc.sunnypilot.car.mazda.angle_mode import car_fw_for_params as mazda_car_fw_for_params
+from opendbc.sunnypilot.car.mazda.long_mode import apply_long_mode as mazda_apply_long_mode
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
 from opendbc.sunnypilot.car.subaru.values_ext import SubaruFlagsSP, SubaruSafetyFlagsSP
@@ -114,6 +116,13 @@ def has_speed_limit(CP: structs.CarParams, CP_SP: structs.CarParamsSP | None) ->
   if CP.brand == "volkswagen":
     return bool(CP.flags & VolkswagenFlags.MEB)
   return CP.brand in ("mazda", "tesla", "toyota")
+
+
+def car_fw_for_params(car_fw: list[structs.CarParams.CarFw], params_list: list[dict[str, str]] | None) -> list[structs.CarParams.CarFw]:
+  """The firmware list CarParams is built from: what the ECUs reported, unless a driver setting says to set a
+  unit up as another (the Mazda angle EPS in torque mode)."""
+  params_dict = {k: v for param in params_list or [] for k, v in param.items()}
+  return mazda_car_fw_for_params(car_fw, params_dict)
 
 
 def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
@@ -213,6 +222,14 @@ def _initialize_toyota(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params
       CP_SP.flags |= ToyotaFlagsSP.TSS2_SMOOTH.value
 
 
+def _switch(params_dict: dict[str, str], key: str, default: bool) -> bool:
+  """A bool param as the car setup is handed it (a bool, "1" / "0", bytes, or nothing): default when it is not a number"""
+  try:
+    return int(params_dict[key]) == 1
+  except (KeyError, TypeError, ValueError):
+    return default
+
+
 def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
   if CP.brand == 'mazda':
     # The TJA button is fitted to some trims only and the fingerprint cannot tell, so the
@@ -220,3 +237,8 @@ def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
     if int(params_dict.get("MazdaTjaButton", 0)) == 1:
       CP_SP.flags |= MazdaFlagsSP.TJA_BUTTON.value
       CP_SP.safetyParam |= MazdaSafetyFlagsSP.TJA_BUTTON
+    # alpha long by radar teardown (the default) or the radar race, as the driver chose
+    mazda_apply_long_mode(CP, params_dict)
+    # the angle EPS's trial switch: the plan lead is on unless the param says off (a missing param is on)
+    if not _switch(params_dict, "MazdaEpsAnglePlanLead", True):
+      CP_SP.flags |= MazdaFlagsSP.ANGLE_NO_PLAN_LEAD.value

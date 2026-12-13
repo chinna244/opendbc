@@ -73,14 +73,37 @@ class CarControllerParams:
   # CRZ_INFO.ACCEL_CMD resolution: stock's holds sit at raw -1024 and -410, i.e. -1.0 and -0.4 m/s2.
   ACCEL_CMD_LSB = 1 / 1024  # m/s2 per count
 
-  # Longitudinal message periods in 100 Hz control frames.
-  LONG_STEP = 2        # CRZ_INFO/CRZ_CTRL at 50 Hz, matching stock
-  RADAR_STEP = 10      # radar static + track frames at 10 Hz
-
+  # The accel request to the panda's race slot, or under the radar teardown CRZ_INFO/CRZ_CTRL, at
+  # the radar's own 50 Hz (100 Hz control frames).
+  LONG_STEP = 2
+  # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the stand-in radar static and track frames at 10 Hz.
+  RADAR_STEP = 10
+  # Radar race: openpilot's dash lead for the panda's shadow slot at 10 Hz (mazda.h keeps it 250 ms).
+  LEAD_STEP = 10
   FSC_SETTLE_T = 1.0           # two CAM_LANEINFO frames past the camera's boot marker before the teardown may start
   STOCK_RADAR_ALIVE_T = 0.05   # a normal CRZ_INFO gap; it does not establish ownership
   STOCK_RADAR_GUARD_T = 1.27   # silence before ownership is trusted, ~12x the longest stock gap
   STOCK_RADAR_ACK_GUARD_T = 0.25  # the same once the radar acknowledged our programming request
+  # Both PEDALS cruise bits low this many samples (100 Hz) is a main-off under the teardown; mazda.h's
+  # MAZDA_MAIN_OFF_DEBOUNCE.
+  MAIN_OFF_DEBOUNCE_SAMPLES = 10
+
+  # The PCM echoes the accel it accepted in 0x21F (LSB 0.0315). Each echo frame is ours when it is
+  # within RACE_ECHO_TOL of a race frame the panda sent in the last RACE_ECHO_WINDOW_T (the PCM
+  # samples every 50 ms and echoes 40-60 ms behind), the radar's when it matches only the radar's
+  # command, else stale. The race is lost on RACE_RADAR_TAKEN echo frames (50 Hz) of the radar's
+  # command in RACE_RADAR_TAKEN_WINDOW_T, two of the PCM's samples, or on stale echoes for RACE_FREEZE_T (the
+  # PX2G-188K2-F freeze, route 21d103861daeed11/163; PXFG-188K2-C reads stale for up to 0.2 s).
+  # 17 race drives on five PCMs took the radar's command only under gas (when the panda still
+  # stopped racing for a press), at cruise-off and as the race starts, so nothing is counted until
+  # RACE_SETTLE_T after the race's start: the echo trails it by up to 110 ms.
+  RACE_ECHO_TOL = 0.1             # m/s2
+  RACE_ECHO_WINDOW_T = 0.15       # s
+  RACE_RADAR_TAKEN = 5            # echo frames
+  RACE_RADAR_TAKEN_WINDOW_T = 1.0  # s
+  RACE_FREEZE_T = 0.3             # s
+  RACE_SETTLE_T = 0.2             # s
+
   CAM_LANEINFO_FRESH_T = 1.5   # longer than one ~2 Hz CAM_LANEINFO period
 
   # The steer-to-zero EPS engaged but refusing torque (LKAS_BLOCK without TRACK_STATE) this long at
@@ -93,8 +116,39 @@ class CarControllerParams:
   LKAS_REARM_T = 3.0           # no lift of the block counts before this
   LKAS_REARM_FAULT_T = 4.0     # the block it raises is not a fault for this long
 
-  # Both PEDALS cruise bits low this many samples (100 Hz) is a main-off; mazda.h's MAZDA_MAIN_OFF_DEBOUNCE.
-  MAIN_OFF_DEBOUNCE_SAMPLES = 10
+  # The angle EPS not ready this long while openpilot's frames reach it, at road speed, is steerFaultTemporary.
+  ANGLE_UNAVAILABLE_ALERT_T = 1.0
+  # a self-clearing cause (angle.SELF_CLEARING_CAUSES) may be shown silently for at most this long
+  ANGLE_SELF_CLEARING_T = 5.0
+  ANGLE_UNAVAILABLE_ALERT_MIN_SPEED = 12. * CV.MPH_TO_MS  # the torque path's refusal alert speed (STEER_REFUSED_ALERT_MIN_SPEED)
+  # The stock LKAS state the angle loop runs in (state 6) is left below 0.5 km/h of the EPS's own 0x202 speed and entered
+  # again only after a debounce at 1.0 km/h or more (KSD5 0x4AD52 / 0x4AC66, ROM 0x56438 = 750 ticks, 3.0 s; a 1.5 s
+  # driver override also drops it to that gate) [read in the EPS listing, eps_angle verify/standstill; owner logs:
+  # LKAS_BLOCK clears a median 3.04 s after 1 km/h in 386 starts]. Revision 2.5's engage seed shortens that debounce
+  # after a stop to the calibration's seed_n ticks (25 to 750; 125 = 0.5 s on cal_fd_r5 and cal_target_r5) when its
+  # conditions hold; a driver override, the camera's fields and the first engagement after ignition keep stock's 3.0 s.
+  # Through it the EPS reports STOCK_INHIBIT, then nothing once stock's fade ends, as designed, so the no-DRIVE fault
+  # waits it out, judged on the bus and not on a model of the timing: 0x241 LKAS_BLOCK (stock state not 6) or the
+  # telemetry's STOCK_INHIBIT, as the torque path's old non-delivery alert judged a block: one that began below
+  # ANGLE_INHIBIT_ORIGIN_SPEED is the standby from a stop and counts only after ANGLE_STOCK_GATE_T in a row at
+  # ANGLE_UNAVAILABLE_ALERT_MIN_SPEED or above without steeringPressed (the debounce, whatever N is, is over by then); one
+  # that began rolling counts after ANGLE_STOCK_GATE_T from its onset or from the last steeringPressed (stock's 3.0 s
+  # always applies there); and no steeringPressed for ANGLE_STOCK_OVERRIDE_T.
+  ANGLE_STOCK_GATE_T = 3.5
+  ANGLE_INHIBIT_ORIGIN_SPEED = 1.0  # m/s; the torque path's STEER_UNDELIVERED_ALERT_ORIGIN_SPEED until it moved to TRACK_STATE
+  ANGLE_STOCK_OVERRIDE_T = 5.0
+  # steeringPressed on the angle EPS is the torque path's own rule since 2026-12-10 (carstate.py: LKAS_LIMITS.STEER_THRESHOLD,
+  # 15 counts of 0x240, 5 frames), which is also Tesla's, Ford's, PSA's and VW MEB's shape. It was 0.5 s over 15 counts,
+  # on the reading that hands-off runs over 15 counts last up to 0.42 s (eps_angle override/tables dist_runs.md). Those runs
+  # are the hand arriving about 0.4 s before the EPS's hands-off flag clears, real presses (override/REPORT.md line 106);
+  # with the flag still set 0.6 s later the longest run over 15 counts is 40 ms in 23 h, and in 31.6 h of hands-off torque
+  # mode 3 runs reach 50 ms and 1 reaches 100 ms. On the three angle drives (12 min strictly hands-off) the torque never
+  # passed 13 counts. The 0.5 s missed 2 of 5 lane-change nudges on route 0000016a, both 0.44 s long (drive3_plans
+  # NUDGE_REPORT); replayed, the torque path's rule starts the lane change in 14 of 14 blinker windows with a push (12
+  # before), with the wheel a median 2.1 deg from where the push began instead of 7.3, and reports no press hands-off.
+  # openpilot's own frames count as reaching the EPS while the panda returned one (src 128) in this long
+  ANGLE_OWN_FRAME_T = 0.1
+
   CANCEL_SETTLE_T = 0.2       # s a cancel request must hold before the first press; the car answers its own inside it
 
   # Relax the command after the body ECU takes ownership of the brake hold.
@@ -110,7 +164,7 @@ class CarControllerParams:
   # Permit a bounded breakaway ramp because Mazda longitudinal control has no integrator.
   ACCEL_BREAKAWAY_MAX = 1.45  # m/s2, ceiling for the still-stopped release ramp
   ACCEL_BREAKAWAY_OVERSHOOT = 0.75  # m/s2 above the plan the still-stopped ramp may climb
-  ACCEL_BREAKAWAY_RAMP = 2.5  # m/s3, the still-stopped climb once past stock's release frames
+  ACCEL_BREAKAWAY_RAMP = 2.5  # m/s3, teardown's still-stopped climb once past stock's release frames
 
   # Positive command ceiling and build rate by speed. In town the plan already limits jerk, so the
   # build matches the 3-4 m/s3 other ports send and the ceiling only binds from 11 m/s. At highway
@@ -129,6 +183,14 @@ class CarControllerParams:
   ACCEL_BRAKE_RELEASE_MAX = 0.45   # m/s2
   ACCEL_BRAKE_RELEASE_RAMP = 1.5   # m/s3
   ACCEL_BRAKE_RELEASE_T = 0.75     # s
+  # Under the race the DSC's report ends the release instead: the PCM keeps the engine at fuel cut until it
+  # falls and gives torque back the frame it does, so the command drops back to the plan then and a longer
+  # attempt costs nothing. The walk stops at the p90 of the command the DSC let go at, by speed (196 openpilot
+  # let-gos with the command above 0, 1,566 segments; the old 0.45 cap was touched 3 times). The bound
+  # outlasts 92 to 97% of those releases. Below 3 m/s the PCM also drops its brake request above +0.3.
+  ACCEL_BRAKE_RELEASE_BP = [7., 10., 15., 20.]       # m/s
+  ACCEL_BRAKE_RELEASE_V = [0.45, 0.35, 0.27, 0.23]  # m/s2
+  ACCEL_BRAKE_RELEASE_T_RACE = 1.5                  # s
   # Limit upward plan-command slew in the brake region without delaying braking response.
   ACCEL_WINDUP_LIMIT = 4.0 * DT_CTRL     # m/s2 per frame
   ACCEL_WINDDOWN_LIMIT = -10.0 * DT_CTRL  # m/s2 per frame, clips only the p99.9+ steps
@@ -203,13 +265,36 @@ class MazdaFlags(IntFlag):
   # it, older logs carry it.
   HAS_BSM = 32
 
+  # The KSD5 EPS with the in-EPS angle loop (wire protocol M1, angle.py): openpilot steers by angle.
+  ANGLE_EPS = 128
+
+  # Alpha long by radar teardown, the default: the radar is put in its programming session over UDS and
+  # openpilot stands in for it (radar_session.py). Cleared where the driver picks the race (long_mode.py).
+  RADAR_TEARDOWN = 256
+  # 512 was RACE_PCM until 2026-12: race_offered reads the engine part from carFw instead, since a cached
+  # CarParams from before the flag hid the radar method until the next car start. Do not reuse it.
+
 
 class MazdaSafetyFlags(IntFlag):
+  # Longitudinal by radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar silenced over UDS and its
+  # frames replaced. Never set with RADAR_RACE.
   LONG = 1
   # Selects the measured EPS envelope in panda safety; the interface sets it on every gen1 EPS.
   # 4 was the legacy-firmware copy of this bit until 2026-10: do not reuse it, an older car side
   # may still send it.
   EPS_HW = 2
+  # Longitudinal by racing the live radar's CRZ_INFO (mazda.h, mazda_race_build).
+  RADAR_RACE = 8
+  # The race holds the bus over a PCM read that would land between the radar's frame and ours. The
+  # Mitsubishi PCM (PX2G-*) reads CRZ_INFO on its own 20 ms schedule and needs it; Denso PCMs check
+  # every frame and do not, and the hold costs them only bus time (interface.py sets it unless the
+  # PCM is a known Denso part).
+  PCM_HOLD = 16
+  # Parked race calibration (race_probe.py): races only with the radar's ACC off and the car stopped.
+  RACE_PROBE = 32
+  # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
+  # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
+  ANGLE = 64
 
 
 class WMI(StrEnum):
@@ -296,14 +381,65 @@ TORQUE_TUNES = {
 STEER_TO_ZERO_EPS_FW = {
   b'K0A1-3210X-A-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',  # CX-8 2023 (Japan)
   b'KBST-3210X-A-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+  b'KSD5+3210X+C+00\x00\x00\x00\x00\x00\x00\x00\x00\x00',  # the angle EPS: KSD5-3210X-C plus the angle loop
   b'KSD5-3210X-C-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+}
+
+# The in-EPS angle loop on KSD5-3210X-C, wire protocol M1 (angle.py). One byte of the image turns every
+# F188 separator into '+'. F188 does not tell the builds apart: the run-time check is the (BUILD, CAL_ID)
+# pair on the 0x6B3 IDENT page and LAYOUT 4 on every 0x6B3. Angle mode runs for an EPS on this list on any
+# Mazda (angle.ANGLE_MODEL_BODIES); with angle mode off it steers by torque as the stock KSD5-C. Any other
+# '+' EPS is dashcam only.
+ANGLE_EPS_FW = {
+  b'KSD5+3210X+C+00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
 }
 
 # Platforms that ship the steer-to-zero EPS from the factory: what an unread EPS falls back to.
 STEER_TO_ZERO_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023})
 
+# ENGINE_DATA PEDAL_GAS (raw 0-4095) is a press above GAS_PRESSED_ON and stays one down to
+# GAS_PRESSED_HOLD; the panda's MAZDA_GAS_PRESSED_ON/HOLD (safety/modes/mazda.h) are the same values,
+# so openpilot's override and the panda's gas switch on the same frame. A foot
+# resting on the pedal read 4-20 and flickered 0/nonzero every 50-150 ms without moving the car (route
+# 98673c0899e64dff/00000194 t+301 at 88 km/h, 30 flips in 6 s; 7c735af5fce56485/00000260 t+319);
+# counted as presses, each flip showed an override. The lightest press
+# that moved the car read 52-84 (98673c0899e64dff/00000195 t+216). Light presses hover around 30-60,
+# so the hold keeps one from flickering at the threshold.
+GAS_PRESSED_ON = 32
+GAS_PRESSED_HOLD = 16
+
 # The 2016.5-era radar an EPS-swapped older body can keep: no tracks on bus 0, one static frame
 # (docs/zoompilot/mazda-longitudinal.md). Stored unpadded and matched with nulls stripped.
+
+# Engine (PCM) parts known to be Denso, which check every CRZ_INFO as it arrives: the race needs no
+# bus hold on them (MazdaSafetyFlags.PCM_HOLD). Only PW8G is confirmed (its plaintext image); every
+# other part gets the hold, which costs a Denso only bus time.
+# PCMs the race has been driven on, each with 99.8 % or more of the PCM's echoes ours (outside gas
+# overrides, where we send none) and no freeze: PW8G-188K2- without the hold, PX2G-188K2-H,
+# PX2D-188K2-H (78 min, route 1542a9aa677a0bcb/000001b6) and PXFG-188K2-C (route
+# 7c735af5fce56485/0000025d) with it. PX2G-188K2-F froze without the hold and is undriven with it.
+DENSO_PCM_PREFIXES = (b'PW8G-',)
+# The two PCM classes the race is offered on: Denso PW8G and the PX2 series (PX2G, PX2D, ...). Any other or unread
+# PCM runs alpha long by the radar teardown.
+RACE_PCM_PREFIXES = (b'PW8G-', b'PX2')
+
+
+def race_pcm(engine_fw: list[bytes]) -> bool:
+  """Every engine part reads as PW8G-* or PX2*-*."""
+  return bool(engine_fw) and all(fw.startswith(RACE_PCM_PREFIXES) and fw[4:5] == b'-' for fw in engine_fw)
+
+
+def race_safety_param(engine_fw: list[bytes]) -> int:
+  """The race's safety bits: hold the bus over the PCM's reads unless it is a Denso part, which checks every
+  frame. An unknown or unread PCM gets the hold, which costs a Denso only bus time."""
+  hold = not engine_fw or not all(fw.startswith(DENSO_PCM_PREFIXES) for fw in engine_fw)
+  return MazdaSafetyFlags.RADAR_RACE.value | (MazdaSafetyFlags.PCM_HOLD.value if hold else 0)
+
+
+def radar_teardown(CP) -> bool:
+  """Alpha long by radar teardown: set only together with openpilot longitudinal."""
+  return bool(CP.flags & MazdaFlags.RADAR_TEARDOWN)
+
 G46L_RADAR_FW = {
   b'G46L-67XA1-C',
 }
@@ -315,6 +451,11 @@ class Buttons:
   SET_MINUS = 2
   RESUME = 3
   CANCEL = 4
+
+
+def radar_race(CP) -> bool:
+  """Longitudinal by the radar race: the panda splices openpilot's accel into the live radar's CRZ_INFO."""
+  return any(cfg.safetyParam & MazdaSafetyFlags.RADAR_RACE for cfg in CP.safetyConfigs)
 
 
 def platform_from_vin(vin: str) -> str | None:
@@ -362,7 +503,8 @@ def match_fw_to_car_fuzzy(live_fw_versions, vin, offline_fw_versions) -> set[str
   return {str(c) for c in candidates}
 
 FW_QUERY_CONFIG = FwQueryConfig(
-  fw_version_regex=br"[A-Z0-9-]{11,16}\x00{8,13}",
+  # '+' separators mark a modified EPS image (ANGLE_EPS_FW)
+  fw_version_regex=br"[A-Z0-9+-]{11,16}\x00{8,13}",
   requests=[
     # TODO: check data to ensure ABS does not skip ISO-TP frames on bus 0
     Request(
