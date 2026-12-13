@@ -1,0 +1,172 @@
+# Safety changes in this fork
+
+For a panda safety reviewer who has not seen this fork. It covers what we changed in opendbc's safety code and in
+the panda firmware, measured against sunnypilot's upstream (opendbc `0d7c75aa18`, panda `bb6cef0d`). Almost all of it
+is the Mazda mode.
+
+Upstream's Mazda mode is about 100 lines: torque steering on the LKAS message, and cruise buttons. Ours adds two ways
+of doing longitudinal control, an angle-steering EPS, and some stock-mode changes. Each addition has its own safety
+param bit and its own file, so you can review one at a time.
+
+| Bit | File | What it adds | On cars? |
+|---|---|---|---|
+| none | `modes/mazda.h` | the stock mode, with the changes below | yes |
+| `EPS_HW` (2) | `modes/mazda.h` | a larger torque envelope, measured on the 2022 EPS | yes, every Mazda |
+| `RADAR_RACE` (8) | `modes/mazda_race.h`, panda `race*.h` | longitudinal with the stock radar left on | yes, alpha |
+| `PCM_HOLD` (16) | panda `race_bus_hold.h` | a bus hold the Mitsubishi PCM needs | yes, with the race |
+| `LONG` (1) | `modes/mazda_teardown.h` | longitudinal with the radar switched off over UDS | yes, alpha |
+| `ANGLE` (64) | `modes/mazda_angle.h` | angle steering on a modified EPS firmware | yes, opt-in |
+
+`LONG` and `RADAR_RACE` exclude each other: with both set, neither runs. `ANGLE` combines with either. Bit 32 was a
+bench calibration mode and is ignored now. `mazda_common.h` holds what the files share.
+
+Tests are in `opendbc/safety/tests/test_mazda.py` (classes named below) and `test_mazda_angle.py`; the panda driver's
+are in panda's `tests/test_race.py`.
+
+## Core changes (every brand)
+
+- `safety.h`: an rx check not seen yet is reported invalid only once the 1 s mode transition is over, the same
+  allowance the relay check gets. Controls stay blocked either way.
+- The MADS button state starts as `MADS_BUTTON_UNAVAILABLE` in both copies.
+- New hooks, NULL in every other mode:
+  - `race_slot` / `race_build`: the panda replaces one stock frame by sending the next counter value ahead of the
+    stock sender.
+  - `shadow_slot` / `shadow_build`: the panda sends a modified copy right after each frame of a stock sender whose
+    frame has no counter.
+  - `rx_unchecked`: the mode sees messages that are not rx checks.
+
+  Both safety copies evaluate the slot and build hooks, and a frame goes out only when they agree
+  (`test_copies_that_offer_different_slots_offer_none`, `test_copies_that_build_differently_send_nothing`).
+
+## Stock mode (no bits)
+
+| Rule | Test (`TestMazdaSafety` unless named) |
+|---|---|
+| The camera's LKAS (0x243, 0x440) is forwarded whenever openpilot is not steering, so stock lane keeping works. Upstream blocks it statically. | `test_stock_passthrough` |
+| Gas counts as pressed above 32 of 4095 and stays pressed down to 16. Upstream counts any nonzero value; a resting foot reads 4 to 20. | `test_gas_pressed_bits`, `test_gas_pressed_hold` |
+| The MADS button is MRCC ON, or with the sunnypilot TJA param, the physical TJA button. | `TestMazdaTjaMads`, `TestMazdaMainOnMads` |
+| openpilot never presses TJA. With the TJA param it may send one byte-exact MRCC-off press, only while cruise is armed. | `test_tja_button_never_pressed_on_the_car_side`, `TestMazdaMrccOffCleanup` |
+| `EPS_HW`: max torque 1320 instead of 800, driver multiplier 15 instead of 1, rates weighted where the EPS's torque map flattens (`mazda_flat_span`). | `TestMazdaEpsSafety` |
+
+## Radar race (`RADAR_RACE`)
+
+The radar sends CRZ_INFO (0x21B) every 20 ms. The PCM (engine computer) and the brake ECU both drop a frame whose
+counter repeats the last one. Right after each radar frame the panda sends the same frame with the next counter and
+openpilot's accel spliced in. Both ECUs take ours and drop the radar's next frame as a repeat. The radar stays on and
+keeps its own AEB.
+
+openpilot's CRZ_INFO is never sent as it is. The panda keeps it, and `mazda_race_build` makes each race frame from it
+and the radar's latest frame. Tests are in `TestMazdaRadarRaceSafety`.
+
+| Rule | Test |
+|---|---|
+| Only while controls are allowed, the radar reports ACC active, and openpilot's request is well formed and in range. | `test_a_malformed_request_never_races`, `test_the_hand_back_ends_with_the_radar_or_a_disengage` |
+| Every byte except the accel and openpilot's standstill bits is the radar's; the checksum is the radar's, moved by the bytes that changed. | `test_a_fresh_request_races_as_sent`, `test_the_radars_hold_keeps_its_own_bits` |
+| A request older than 60 ms races on for up to 1 s while moving, as min(openpilot, radar). At a standstill it lasts until controls drop, as min(openpilot, radar, -0.6), with the hold bits. | `test_a_stale_request_hands_back_the_lesser_command`, `test_the_hand_back_lasts_a_second_moving_and_through_a_standstill` |
+| Under the driver's gas, braking is capped at the radar's own (none if the radar isn't braking), and no stop bits. | `test_no_more_braking_than_the_radar_under_gas`, `test_no_stop_bits_against_the_gas` |
+| The radar's hard braking (below -3.5) always goes through. | `test_the_radars_hard_braking_goes_through` |
+| Any radar frame that isn't the known ACC-only pattern counts as an emergency: the race frame is the radar's, every byte, with the harder of the two accels. | `test_an_emergency_frame_is_the_radars_but_for_accel_and_counter`, `test_an_emergency_takes_the_harder_accel` |
+| No race without the param, in another mode, or under a relay malfunction. | `test_no_race_without_the_race_param`, `test_no_race_under_a_relay_malfunction` |
+| The radar's CRZ_INFO is an rx check (counter and checksum). | `test_radar_crz_info_is_checked` |
+
+The panda (`race.h`, `race_timing.h`, `race_hw.h`) sends the race frame from a dedicated FDCAN TX buffer as soon as it
+receives the radar's frame; on the car, ours ends about 0.43 ms after the radar's. With `PCM_HOLD` it also handles the
+Mitsubishi PCM, which reads its buffer on its own 20 ms clock: when that read could land between the radar's frame and
+ours, the panda holds the bus with extended-ID frames until the PCM's own burst starts (`race_bus_hold.h`).
+
+The dash lead (`mazda_shadow_build`, 0x21C) copies the radar's CRZ_CTRL with openpilot's lead put in. It does that only
+while controls are allowed and the radar shows cruise active. Every other bit, the radar's warnings included, is the
+radar's (`test_the_copy_carries_openpilots_lead_and_nothing_else`, `test_no_copy_unless_openpilot_has_the_car`).
+
+These frames go out without passing `safety_tx_hook`:
+
+| Frame | Built by | Checked by |
+|---|---|---|
+| race frame (0x21B) | `mazda_race_build` | both safety copies |
+| dash lead copy (0x21C) | `mazda_shadow_build` | both safety copies |
+| hold frames (`0x21A << 18`, extended, 8 zero bytes) | panda `race_hold_frame` | **nothing** (see 1 below) |
+
+## Radar teardown (`LONG`)
+
+openpilot sends UDS DiagnosticSessionControl to the radar (0x764). The programming session silences it, and openpilot
+sends the radar's frames itself, on both sides of the harness. **The radar's AEB is off while it is silenced.** The
+camera's AEB (0x25D) is never touched in any mode. Tests are in `TestMazdaRadarTeardownSafety`.
+
+| Rule | Test |
+|---|---|
+| UDS: only tester present (3E 80) and session control 01/02, on the radar's address and bus. | `test_radar_uds_allowlist` |
+| Replaced radar frames must match captured patterns; CRZ_INFO is stock standby byte for byte, or an accel checked like any longitudinal port. | `test_stock_crz_info_standby_is_byte_exact`, `test_unexpected_radar_tracks_blocked` |
+| Cruise state comes from PEDALS (CRZ_CTRL is gone); controls arm only on an engage button inside a 10-frame window, and cancel exits at once. | `test_cruise_without_button_never_arms`, `test_button_window_expires`, `test_cancel_exits_controls_at_once` |
+| Main off lands after a 10-frame debounce. | `test_main_off_lands_after_the_debounce` |
+| On the angle EPS: the teardown's rx checks and TX list plus the angle rules. | `test_mazda_angle.py` `TestMazdaAngleTeardownSafety` |
+
+## Angle EPS (`ANGLE`)
+
+The EPS runs our own firmware and takes angle frames on 0x243 (protocol in `docs/mazda-eps-angle-m1.md`). Tests are in
+`test_mazda_angle.py`.
+
+| Rule | Test |
+|---|---|
+| Only well-formed frames: every bit outside counter, mode and target pinned, checksum holds. Torque configs refuse every angle frame. | `TestMazdaTorqueConfigRejectsAngle` |
+| Upstream's vehicle-model angle limits, a 250 deg/s rate cap, and the EPS's absolute cap. | `test_lateral_accel_limit_exact`, `test_rate_cap_at_a_crawl`, `test_cap_at_a_crawl` |
+| DRIVE only on fresh EPS feedback (0x6B2) from a known firmware build and calibration (0x6B3), with a fresh wheel angle and speed. | the `test_gate_*` tests |
+| Never a repeated counter. | `test_release_keeps_the_counter_rule` |
+| After openpilot stops: STANDBY only, for at most 100 ms or until the camera's next frame. | `test_release_window_boundary`, `test_release_ends_on_the_camera` |
+
+The EPS's telemetry is read through `rx_unchecked`: when it is missing, DRIVE stays out but the mode stays valid.
+
+## What looks off
+
+Nothing here is fixed yet unless it says so.
+
+1. **Hold frames bypass safety.** The panda driver builds them from the slot's `hold_addr`, and nothing in safety
+   approves, counts or limits them: up to 24 frames, holding the bus for up to 4 ms, each time a hold runs. The mode
+   should build or approve them, as it does the dash lead copy, or at least check at init that the ID is extended and in
+   no rx check or TX list.
+2. **The hold delays every frame above 0x21A** on the powertrain bus while it runs, and transmit pause is off on that
+   bus. We count hold hits and misses, but haven't listed which ECUs' frames wait, or how much delay their receivers
+   tolerate.
+3. **The race keeps openpilot's accel during a gas press.** Upstream allows only the inactive value then
+   (`get_longitudinal_allowed`). We cap braking at the radar's and let positive accel through, relying on the PCM's own
+   pedal arbitration (read from its firmware). This departs from the common rule on purpose.
+4. **AEB under the race depends on the panda copying the radar's frame correctly.**
+   - The ACC-only pattern comes from the Mazda 6 radar's firmware and 81 h of logs; the CX-5 radar's firmware wasn't
+     available.
+   - A missed race frame costs the brake ECU one radar frame (20 ms).
+   - The checksum check was only ever verified on ACC frames. If emergency frames sum differently, the rx check fails
+     and controls drop, so the radar's frames go through untouched. That fails safe, but openpilot would disengage
+     during AEB. A capture of an emergency frame would settle it.
+5. **No timeout at a standstill.** With openpilot quiet, the race holds the car stopped for as long as controls stay
+   allowed. It's intended, but the exits (brake, cancel, controls lost, mode change) should be tested together.
+6. **Teardown sends UDS from the car's safety mode at any time,** including the programming session, which turns the
+   radar's AEB off, while driving. Upstream's ECU disables (`disable_ecu`) run before pandad switches to the car's mode.
+   The relay check is also off for every replaced radar address, so the panda wouldn't notice the radar coming back.
+7. **`EPS_HW` is on for every Mazda,** with 1.65 times upstream's max torque. The EPS measurements behind it belong next
+   to the code.
+8. **Mutation testing leaves 10 gaps**, all in our files: the angle feedback gate's streak, restart and lost-frame
+   counters at the wrap; the ACC-only pattern's bit 40; and four exact boundaries (openpilot's accel of 1 raw for the
+   radar's release, `accel <= 0` for the stop bits, the 3 km/h stop-bit speed, a lead distance of 6 in the dash copy).
+   Seven more survivors can't be detected by any test (the value they change is pinned or unused).
+9. Out of scope here, but in the same branch: Volkswagen MEB changes. They should be split out before a review.
+
+Fixed while writing this: the bench probe (bit 32 and the panda's USB requests 0xaa to 0xac) is gone; teardown on the
+angle EPS had no tests; a comment said the race frame goes out 4 ms after the radar's (the delay is 0).
+
+## How it is checked
+
+```
+opendbc/safety/tests/behaviour_lock/lock.py check   # behaviour unchanged (below)
+opendbc/safety/tests/test.sh                        # the suite, then 100% line and branch coverage on every safety file
+opendbc/safety/tests/misra/test_misra.sh            # MISRA (panda: tests/misra/test_misra.sh)
+opendbc/safety/tests/mutation.py                    # mutation, every safety file
+```
+
+The behaviour lock records every call the Mazda and default safety tests and a seeded fuzz over every Mazda param
+make into libsafety (3.2 M calls), with the state fields each call changed, and compares one digest per test with
+`behaviour_lock/mazda.lock`. Refactors leave it unchanged:
+
+- Splitting `mazda.h` by feature left every call identical.
+- Removing the probe changed only race cases with bit 32 set. With it set, every fuzz case now matches the same param
+  without it, call for call.
+- In the panda, splitting `race.h` left the preprocessed firmware's definitions identical, except `race_cur_slot`,
+  now declared in `race_declarations.h`.

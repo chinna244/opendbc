@@ -6,7 +6,7 @@
 //   mazda_angle.h     MAZDA_PARAM_ANGLE        a modified EPS that takes angle frames
 //   mazda_teardown.h  MAZDA_PARAM_LONG         longitudinal with the radar silenced over UDS
 //   mazda_race.h      MAZDA_PARAM_RADAR_RACE   longitudinal with the radar kept on (the panda's race.h)
-// For a safety review start with docs/mazda-safety.md.
+// For a safety review start with SAFETY.md at the repo root.
 #include "opendbc/safety/modes/mazda_common.h"
 #include "opendbc/safety/modes/mazda_angle.h"
 #include "opendbc/safety/modes/mazda_teardown.h"
