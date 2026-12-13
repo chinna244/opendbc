@@ -26,7 +26,8 @@ static uint8_t mazda_crz_ctrl_lead_distance(const CANPacket_t *msg) {
 // the radar's command, and like stock MRCC it arbitrates a press itself: it drives the larger of
 // the pedal's and the cruise demand, and while the pedal's is larger (or the pedal is past 90 %)
 // it clears BRAKE_REQUEST, which it also never sets above 60 % pedal (PX2G FUN_092da3bc,
-// FUN_092fdc34; PW8G FUN_0914e69a has the same calibrations). So the cruise command cannot brake
+// FUN_092fdc34; PW8G FUN_091293e4 takes the larger of its pedal and cruise accels, capped by the speed
+// limiter, and FUN_0914e69a has the same calibrations). So the cruise command cannot brake
 // against the driver. Stock keeps its command in through a press (route
 // 98673c0899e64dff/0000019c t+60: pedal up to 1176, the PCM echoing the radar's -0.24 while the
 // car gained 5 km/h). Dropping the race for the press instead handed the PCM to the radar and back
