@@ -116,12 +116,7 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
   // an older request only extends the race for a while moving, and for as long as it takes stopped
   // or the emergency lasts
   const bool extends = (op_age_us < MAZDA_RACE_HOLD_US) || !safety.vehicle_moving || emergency;
-  bool race = radar_active && mazda_race_allowed() && op_valid && (fresh || extends);
-  if (safety_setup.mazda_race_probe) {
-    // only where the PCM ignores the accel: parked with the radar's ACC off. openpilot's request
-    // moves, so what the PCM echoes in 0x21F shows which frame it read and when it read none
-    race = !radar_active && !safety.vehicle_moving && op_valid && fresh && !emergency;
-  }
+  const bool race = radar_active && mazda_race_allowed() && op_valid && (fresh || extends);
 
   if (race) {
     const int radar_accel = mazda_crz_info_accel(stock);
@@ -135,13 +130,13 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
     if (safety.gas_pressed_prev) {
       accel = safety_max_int(accel, safety_min_int(radar_accel, 0));
     }
-    if (emergency || (radar_active && (radar_accel < MAZDA_RACE_RADAR_BRAKE_ACCEL))) {
+    if (emergency || (radar_accel < MAZDA_RACE_RADAR_BRAKE_ACCEL)) {  // racing, so the radar is active
       accel = safety_min_int(accel, radar_accel);
     }
     bool stopping = false;
     bool resume = false;
     // never a hold against the driver's gas
-    if (our_bits && !safety_setup.mazda_race_probe && !safety.gas_pressed_prev &&
+    if (our_bits && !safety.gas_pressed_prev &&
         (safety.vehicle_speed.max < MAZDA_RACE_STOP_BITS_SPEED)) {
       if (fresh) {
         stopping = op_stopping && (accel <= 0);
@@ -196,11 +191,10 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
 #define MAZDA_RACE_HOLD_ADDR (0x21aUL << 18)
 
 // hold_gap_us: our frame ends 430 us after the radar's, and one more frame can get between them
-#define MAZDA_RACE_SLOT_CFG(hold, probe_on) { \
+#define MAZDA_RACE_SLOT_CFG(hold) { \
   .addr = MAZDA_CRZ_INFO, .bus = MAZDA_MAIN, .delay_us = 0U, .max_age_us = MAZDA_RACE_FRESH_US, \
   .period_us = (hold) ? MAZDA_RACE_PERIOD_US : 0U, .beacon_addr = MAZDA_PCM_BEACON, \
   .hold_addr = MAZDA_RACE_HOLD_ADDR, .hold_gap_us = 800U, .hold_after_us = 400U, .hold_lead_us = 200U, \
-  .probe = (probe_on), \
 }
 
 static const RaceSlot *mazda_race_slot(void) {
@@ -209,15 +203,13 @@ static const RaceSlot *mazda_race_slot(void) {
   // each frame into one buffer in its CAN interrupt and reads it once per cycle, so the radar's frame
   // wins a read that lands between it and ours; on it the panda holds the bus (above).
   // Past MAZDA_RACE_FRESH_US openpilot's request only hands back (mazda_race_build).
-  static const RaceSlot MAZDA_RACE_SLOTS[4] = {
-    MAZDA_RACE_SLOT_CFG(false, false),
-    MAZDA_RACE_SLOT_CFG(true, false),
-    MAZDA_RACE_SLOT_CFG(false, true),
-    MAZDA_RACE_SLOT_CFG(true, true),
+  static const RaceSlot MAZDA_RACE_SLOTS[2] = {
+    MAZDA_RACE_SLOT_CFG(false),
+    MAZDA_RACE_SLOT_CFG(true),
   };
   const RaceSlot *slot = NULL;
   if (safety_setup.mazda_radar_race) {
-    slot = &MAZDA_RACE_SLOTS[(safety_setup.mazda_pcm_hold ? 1U : 0U) + (safety_setup.mazda_race_probe ? 2U : 0U)];
+    slot = &MAZDA_RACE_SLOTS[safety_setup.mazda_pcm_hold ? 1U : 0U];
   }
   return slot;
 }
@@ -233,7 +225,7 @@ static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, 
   const bool valid = (stock->addr == MAZDA_CRZ_CTRL) && (op->addr == MAZDA_CRZ_CTRL) && (GET_LEN(stock) == 8U) && (GET_LEN(op) == 8U) &&
                      (mazda_crz_ctrl_lead_distance(op) <= MAZDA_CRZ_CTRL_LEAD_DIST_MAX);
   // called only while mazda_shadow_slot offers the slot, so under the race
-  bool shadow = valid && !safety_setup.mazda_race_probe && safety.controls_allowed &&
+  bool shadow = valid && safety.controls_allowed &&
                 GET_BIT(stock, MAZDA_CRZ_CTRL_ACTIVE_BIT) && (op_age_us < MAZDA_SHADOW_FRESH_US);
   if (shadow) {
     // openpilot has a lead when it gives a distance (mazdacan.create_lead_request sets the lead bit with it)

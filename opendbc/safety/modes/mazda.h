@@ -178,10 +178,7 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
   // only while controls are allowed (mazda_race_allowed).
   if (safety_setup.mazda_radar_race && msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN)) {
     const int accel = mazda_crz_info_accel(msg);
-    // parked calibration: any request in range, since only frames the radar marks inactive race
-    // (mazda_race_build), and the PCM executes none of those
-    const bool probe = safety_setup.mazda_race_probe && !safety.vehicle_moving;
-    const bool allowed = (mazda_race_allowed() || probe) &&
+    const bool allowed = mazda_race_allowed() &&
                          !safety_max_limit_check(accel, MAZDA_LONG_LIMITS.max_accel, MAZDA_LONG_LIMITS.min_accel);
     if (!allowed && (accel != MAZDA_LONG_LIMITS.inactive_accel)) {
       tx = false;
@@ -330,7 +327,6 @@ static safety_config mazda_init(uint16_t param) {
   safety_setup.mazda_radar_race = radar_race && !longitudinal;
   safety_setup.mazda_longitudinal = longitudinal && !radar_race;
   safety_setup.mazda_pcm_hold = GET_FLAG(param, MAZDA_PARAM_PCM_HOLD);
-  safety_setup.mazda_race_probe = GET_FLAG(param, MAZDA_PARAM_RACE_PROBE);
   safety_setup.mazda_eps_hw = GET_FLAG(param, MAZDA_PARAM_EPS_HW);
   safety_setup.mazda_tja_button = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_TJA_BUTTON);
   safety_setup.mazda_angle = GET_FLAG(param, MAZDA_PARAM_ANGLE);

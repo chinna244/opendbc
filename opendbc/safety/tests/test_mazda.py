@@ -405,8 +405,8 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     slot = self.safety.safety_race_slot()
     self.assertNotEqual(libsafety_py.ffi.NULL, slot)
     self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    # Denso PCMs check every frame: no hold, no probe
-    self.assertEqual((0, False), (slot.period_us, slot.probe))
+    # Denso PCMs check every frame: no hold
+    self.assertEqual(0, slot.period_us)
 
   # ---- the dash lead (mazda_shadow_build)
 
@@ -457,11 +457,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertTrue(self._shadow(0, 2, age_us=249_999)[0])
     self.assertFalse(self._shadow(0, 2, age_us=250_000)[0])
 
-  def test_no_copy_in_probe_mode_or_on_a_relay_fault(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self._engage()
-    self.assertFalse(self._shadow(0, 2)[0])
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE)
+  def test_no_copy_on_a_relay_fault(self):
     self._engage()
     self.safety.set_relay_malfunction(True)
     self.assertFalse(self._shadow(0, 2)[0])
@@ -492,7 +488,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_copies_that_build_differently_send_nothing(self):
     self._engage()
-    self.safety.safety_b.setup.mazda_race_probe = True
+    self.safety.safety_b.state.controls_allowed = False
     self.assertFalse(self._shadow(0, 2)[0])
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()
@@ -501,7 +497,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.PCM_HOLD)
     slot = self.safety.safety_race_slot()
     self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    self.assertEqual((20000, 0xfd, False), (slot.period_us, slot.beacon_addr, slot.probe))
+    self.assertEqual((20000, 0xfd), (slot.period_us, slot.beacon_addr))
     # an extended ID whose base beats 0x21B and that no Mazda ECU accepts
     self.assertEqual(0x21a, slot.hold_addr >> 18)
     self.assertLess(slot.hold_addr, 1 << 29)
@@ -656,15 +652,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         self.assertTrue(built)
         self.assertEqual(round(expected * 1024), self._accel_raw(out))
 
-  def test_an_emergency_never_races_disengaged_or_in_the_probe(self):
+  def test_an_emergency_never_races_disengaged(self):
     self._moving(True)
     self.safety.set_controls_allowed(False)
     self.assertFalse(self._build(self._emergency("full_aeb"), self._accel_msg(-1.0))[0])
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self.safety.init_tests()
-    self._moving(False)
-    self.assertTrue(self._build(self._radar(active=False), self._accel_msg(-1.0))[0])
-    self.assertFalse(self._build(self._emergency("full_aeb", active=False), self._accel_msg(-1.0))[0])
 
   def test_the_hand_back_lasts_a_second_moving_and_through_a_standstill(self):
     self._engage()
@@ -907,43 +898,6 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()  # clears the fault tearDown checks
-
-  # Parked race calibration (race_probe.py, MazdaSafetyFlags.RACE_PROBE): the race runs only parked with
-  # the radar's ACC off, where the PCM ignores the accel, and any in-range request may be sent there.
-  def _probe(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self.safety.init_tests()
-    self._speed(0)
-
-  def test_probe_slot(self):
-    self._probe()
-    slot = self.safety.safety_race_slot()
-    self.assertEqual((0x21b, 0, True), (slot.addr, slot.period_us, slot.probe))
-
-  def test_probe_races_only_parked_with_the_radar_off(self):
-    self._probe()
-    op = self._accel_msg(1.5)
-    built, out = self._build(self._radar(active=False, ctr=4), op)
-    self.assertTrue(built)
-    self.assertEqual(round(1.5 * 1024), self._accel_raw(out))
-    self.assertEqual(5, out[6] & 0xF)
-    # never the stop bits, even when openpilot's request carries them
-    _, out = self._build(self._radar(active=False), self._accel_msg(-1.0, stopping=True))
-    self.assertEqual((False, False, False), self._stop_bits(out))
-    for name, stock, msg, age_us in (("radar_on", self._radar(active=True), op, 0),
-                                     ("stale", self._radar(active=False), op, 60000),
-                                     ("out_of_range", self._radar(active=False), self._accel_msg(2.5), 0)):
-      with self.subTest(case=name):
-        self.assertFalse(self._build(stock, msg, age_us=age_us)[0])
-    self._moving(True)
-    self.assertFalse(self._build(self._radar(active=False), op)[0])
-
-  def test_probe_requests_need_no_engagement_parked(self):
-    self._probe()
-    self.assertTrue(self._tx(self._accel_msg(1.5)))
-    self.assertFalse(self._tx(self._accel_msg(2.5)))
-    self._moving(True)
-    self.assertFalse(self._tx(self._accel_msg(1.5)))
 
 
 class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafetyTest):

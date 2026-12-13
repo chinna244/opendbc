@@ -290,8 +290,7 @@ class MazdaSafetyFlags(IntFlag):
   # every frame and do not, and the hold costs them only bus time (interface.py sets it unless the
   # PCM is a known Denso part).
   PCM_HOLD = 16
-  # Parked race calibration (race_probe.py): races only with the radar's ACC off and the car stopped.
-  RACE_PROBE = 32
+  # 32 was the bench race calibration (removed); the panda ignores it.
   # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
   # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
   ANGLE = 64

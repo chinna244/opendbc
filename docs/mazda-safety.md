@@ -17,7 +17,6 @@ review one at a time.
 | `PCM_HOLD` (16) | panda `race_bus_hold.h` | a bus hold the Mitsubishi PCM needs | yes, with the race |
 | `LONG` (1) | `modes/mazda_teardown.h` | longitudinal with the radar switched off over UDS | yes, alpha |
 | `ANGLE` (64) | `modes/mazda_angle.h` | angle steering on a modified EPS firmware | yes, opt-in |
-| `RACE_PROBE` (32) | panda `race_probe.h` | race timing calibration on the bench | no car code sets it |
 
 `LONG` and `RADAR_RACE` exclude each other: with both bits set, neither runs. `mazda_common.h` holds
 what the files share.
@@ -143,8 +142,7 @@ Found while writing this up. Nothing is fixed yet except two comments.
    ownership").
 7. **`EPS_HW` is on for every Mazda**, with 1.65x upstream's max torque. The EPS measurements behind it
    belong next to the code.
-8. **The bench probe ships in the car firmware.** It changes only timing, and only when the slot allows
-   probing, but it has no business in a car build.
+8. Fixed: the bench race calibration (param bit 32 and the panda's USB overrides) is gone; bit 32 is ignored.
 9. Out of scope here, but in the same opendbc branch: Volkswagen MEB changes. They should be split out
    before any review.
 10. Fixed: the race frame comment said "4 ms after the radar's frame"; the slot's delay is 0.

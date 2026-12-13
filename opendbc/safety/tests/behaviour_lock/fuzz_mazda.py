@@ -9,10 +9,11 @@ import random
 import pytest
 
 from opendbc.car.structs import CarParams
+from opendbc.car.mazda.values import MazdaSafetyFlags
 from opendbc.safety.tests.libsafety import libsafety_py
 
-LONG, EPS_HW, RACE, PCM_HOLD, PROBE, ANGLE = 1, 2, 8, 16, 32, 64
-FLAGS = [LONG, EPS_HW, RACE, PCM_HOLD, PROBE, ANGLE]
+FLAGS = [MazdaSafetyFlags.LONG, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.RADAR_RACE, MazdaSafetyFlags.PCM_HOLD,
+         MazdaSafetyFlags.ANGLE]
 STEPS = 1500
 
 

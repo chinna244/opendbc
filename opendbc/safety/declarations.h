@@ -220,7 +220,7 @@ typedef struct {
 // With period_us set, the receiver reads the newest frame on its own schedule, inside a burst of its own frames that its
 // beacon frame starts and that beats the sender's. The panda tracks the sender's and the beacon's schedules and, when the
 // sender's frame would get in just ahead of the beacon, holds the bus with hold_addr frames until the beacon is seen (the
-// panda's race.h). probe lets the calibration overrides through (the panda's 0xaa request).
+// panda's race.h).
 typedef struct {
   uint32_t addr;
   uint8_t bus;
@@ -232,7 +232,6 @@ typedef struct {
   uint32_t hold_gap_us;    // hold when the beacon is due within this of the sender's frame ending (ours would not be done),
   uint32_t hold_after_us;  // and while the sender's frame is due up to this long after the beacon's earliest start
   uint32_t hold_lead_us;   // a hold starts this long ahead of the sender's earliest start
-  bool probe;
 } RaceSlot;
 
 // A stock frame with no counter cannot be raced: every frame is taken. The panda instead sends its own copy right after each
@@ -508,7 +507,6 @@ typedef struct {
   bool mazda_radar_race;
   bool mazda_longitudinal;  // radar-teardown longitudinal
   bool mazda_pcm_hold;    // the race holds the bus over the PCM's reads (Mitsubishi PCM)
-  bool mazda_race_probe;  // parked race calibration
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only
