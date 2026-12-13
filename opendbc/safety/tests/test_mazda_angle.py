@@ -1231,6 +1231,31 @@ class TestMazdaAngleLongSafety(unittest.TestCase):
     self.assertFalse(tx(bytes.fromhex("b9a0002002000023")))  # a torque frame
 
 
+class TestMazdaAngleTeardownSafety(unittest.TestCase):
+  """Alpha long by radar teardown on the angle EPS (interface.py sets LONG and ANGLE together): the teardown's rx checks
+  and TX list plus 0x082 and 0x215, no race slot, and the same angle rules."""
+  PARAM = MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.LONG | ANGLE
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, self.PARAM)
+    self.safety.init_tests()
+
+  def test_rx_checks(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    addrs = {cfg.rx_checks[i].msg[0].addr for i in range(self.safety.get_rx_checks_len())}
+    self.assertEqual({0x09d, 0x240, 0x202, 0x165, 0x082, 0x215}, addrs)
+
+  def test_teardown_tx_list(self):
+    tester_present = libsafety_py.make_CANPacket(0x764, 0, bytes.fromhex("023e800000000000"))
+    self.assertTrue(self.safety.safety_tx_hook(tester_present))
+
+  def test_no_race_slot(self):
+    self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
+
+  test_angle_rules_apply = TestMazdaAngleLongSafety.test_angle_rules_apply
+
+
 class TestMazdaTorqueConfigRejectsAngle(unittest.TestCase):
   """Every torque configuration refuses every angle frame: the marker never reaches a stock EPS."""
 

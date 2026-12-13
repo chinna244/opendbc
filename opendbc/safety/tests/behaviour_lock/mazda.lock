@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 726 tests, 3218394 calls
+# 730 tests, 3218426 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -611,7 +611,11 @@ b77957663416fdde opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleLongSaf
 95a138254ed9ba90 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleLongSafety::test_long_rx_checks
 7bc8c853202ea564 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleLongSafety::test_race_builds_with_angle
 9d160089f6efc6ad opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleLongSafety::test_race_slot_offered
-387ca5f12009d0c3 opendbc/safety/tests/test_mazda_angle.py::TestMazdaTorqueConfigRejectsAngle::test_angle_frames_rejected
+6dbb181071567194 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleTeardownSafety::test_angle_rules_apply
+adde3a82b8161b25 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleTeardownSafety::test_no_race_slot
+f118475440f01f94 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleTeardownSafety::test_rx_checks
+04bbd666c5026421 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleTeardownSafety::test_teardown_tx_list
+faebcb8ad26bdfc5 opendbc/safety/tests/test_mazda_angle.py::TestMazdaTorqueConfigRejectsAngle::test_angle_frames_rejected
 0b5d416b036381e3 opendbc/safety/tests/test_mazda_angle.py::TestMazdaTorqueConfigRejectsAngle::test_torque_config_counter_unchecked
 f51fb61f214d5615 opendbc/safety/tests/test_mazda_angle.py::TestMazdaTorqueConfigRejectsAngle::test_torque_config_ignores_angle_inputs
 180161011da4ac72 opendbc/safety/tests/test_mazda_angle.py::TestMazdaTorqueConfigRejectsAngle::test_torque_ignores_wheel_speeds
