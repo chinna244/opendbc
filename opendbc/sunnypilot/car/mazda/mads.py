@@ -324,7 +324,8 @@ class MadsCarController:
     # Alpha long engaged with openpilot owning cruise: openpilot steering and cruising carries the
     # white state too, and with it the dash's lane lines (routes 00000097 to 0000013e drew them only
     # from TJA=2 frames). Owned = the radar held silent (UDS, the radar teardown). Under the race the live
-    # radar sends its own CRZ_CTRL, lane lines included.
+    # radar sends its own CRZ_CTRL, lane lines included; the white wheel
+    # rides the panda's copy of it (carcontroller update_longitudinal, mazda.h mazda_shadow_build).
     owned = self.radar_session.control_active
     cruising = (not session_ambiguous and CC.enabled and CC.latActive and owned and
                 CS.radar_bus_healthy and CS.out.canValid)

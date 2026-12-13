@@ -89,10 +89,14 @@ def create_acc_command(packer, bus, counter, accel, *, long_active, acc_availabl
 RACE_LEAD_LEVEL = 1
 
 
-def create_lead_request(packer, lead_shown):
-  """openpilot's dash lead (LeadIcon) for the panda's shadow slot under the radar race (mazda.h, mazda_shadow_build)."""
-  return packer.make_can_msg("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_shown),
-                                             "RADAR_LEAD_RELATIVE_DISTANCE": RACE_LEAD_LEVEL if lead_shown else 0})
+def create_lead_request(packer, lead_shown, lkas_white=False):
+  """openpilot's dash lead (LeadIcon) and white wheel for the panda's shadow slot under the radar race
+  (mazda.h, mazda_shadow_build). The white wheel is byte 4 0x20, as create_crz_ctrl sets it under the teardown."""
+  addr, dat, bus = packer.make_can_msg("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_shown),
+                                                       "RADAR_LEAD_RELATIVE_DISTANCE": RACE_LEAD_LEVEL if lead_shown else 0})
+  if lkas_white:
+    dat = dat[:4] + bytes([dat[4] | 0x20]) + dat[5:]
+  return addr, dat, bus
 
 
 def create_crz_ctrl(packer, bus, long_active, acc_available, gap_setting, acc_active_2, *, lead_distance=0,

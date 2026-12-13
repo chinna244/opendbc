@@ -134,6 +134,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar's UDS session and the frames that stand in for it.
     self.radar_teardown = radar_teardown(CP)
     self.radar_race = radar_race(CP)
+    self.race_white_requested = False
     self.g46l = bool(CP.flags & MazdaFlags.G46L_RADAR)
     self.radar_counter = 0
     self.radar_session = RadarSessionManager()
@@ -547,8 +548,15 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     can_sends = []
     lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
-    if self.radar_race and self.frame % CarControllerParams.LEAD_STEP == 0:
-      can_sends.append(mazdacan.create_lead_request(self.packer, lead_shown))
+    # The white wheel while openpilot steers (MADS) with cruise on, as the teardown's CRZ_CTRL carries it: the live
+    # radar sets it only from a TJA=2 camera frame, which fails closed on any cruise. The panda copies the bit into
+    # the radar's own frame only while lateral is allowed (mazda_shadow_build). A change goes out at once.
+    cruise_on = long_active or CS.out.cruiseState.available
+    lkas_white = self.mads_white_hud_on_bus or (cruise_on and CC_SP.mads.active)
+    white_changed = lkas_white != self.race_white_requested
+    if self.radar_race and (self.frame % CarControllerParams.LEAD_STEP == 0 or white_changed):
+      can_sends.append(mazdacan.create_lead_request(self.packer, lead_shown, lkas_white=lkas_white))
+      self.race_white_requested = lkas_white
     if long_active and self.frame % CarControllerParams.LONG_STEP == 0:
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel, stopping=sm.stop_bits,
                                                      resume_unlatching=sm.resume_unlatching))

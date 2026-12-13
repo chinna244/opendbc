@@ -74,6 +74,36 @@ def test_lead_request_goes_out_disengaged(cc, cs):
   assert len(lead_requests(cc, cs, seconds(1.0), long_active=False, lead_visible=True)) == 10
 
 
+def white(dat: bytes) -> bool:
+  return bool(dat[4] & 0x20)
+
+
+@pytest.mark.parametrize("mads_active, available, engaged, expect", [
+  (True, True, True, True),     # openpilot steering and cruising
+  (True, True, False, True),    # MADS steering, cruise on but not engaged (the teardown's cruise_on)
+  (True, False, False, False),  # cruise fully off: the camera's TJA=2 frame owns the white wheel
+  (False, True, True, False),   # openpilot not steering
+  (False, False, False, False),
+])
+def test_lead_request_carries_the_white_wheel_while_mads_steers_with_cruise_on(cc, cs, mads_active, available, engaged,
+                                                                                 expect):
+  """Under the race the radar's CRZ_CTRL reaches the cluster; the panda copies our byte 4 0x20 into it
+  (mazda_shadow_build), as the teardown's own CRZ_CTRL carries it. Nothing else of the request changes."""
+  reqs = lead_requests(cc, cs, seconds(1.0), mads_active=mads_active, available=available, cruise_engaged=engaged,
+                       long_active=engaged, radar_acc_active=engaged, lead_visible=False, v_ego=10.)
+  assert reqs and all(white(r) == expect for r in reqs)
+  assert all(r[:4] + bytes([r[4] & 0xDF]) + r[5:] == bytes(8) for r in reqs)
+
+
+def test_white_wheel_change_goes_out_at_once(cc, cs):
+  """The bit is withdrawn (and raised) on the next frame, not at the next 10 Hz slot."""
+  kw = dict(available=True, cruise_engaged=True, lead_visible=False, v_ego=10.)
+  lead_requests(cc, cs, seconds(0.5) + 1, mads_active=True, **kw)
+  for mads_active in (False, True):
+    reqs = frames(step_long(cc, cs, mads_active=mads_active, **kw), CRZ_CTRL)
+    assert len(reqs) == 1 and white(reqs[0]) == mads_active
+
+
 def test_request_carries_the_shaped_command(cc, cs):
   for _ in range(seconds(2.0)):
     sends = step_long(cc, cs, accel=-1.0, cruise_engaged=True, v_ego=10.)

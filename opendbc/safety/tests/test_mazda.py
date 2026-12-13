@@ -479,6 +479,69 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
       with self.subTest(case=name):
         self.assertEqual(built, shadow_build(self.safety, s, o)[0])
 
+  # ---- the white wheel (byte 4 0x20) rides the same copy while openpilot may steer
+
+  def _white_shadow(self, op_distance=0, age_us=0, white=True, **radar):
+    stock = self._crz_ctrl(0, **{**self.RADAR_CRZ_CTRL, **radar})
+    op = self._crz_ctrl(op_distance)
+    if white:
+      op_dat = bytearray(op[0].data[0:8])
+      op_dat[4] |= 0x20
+      op = make_msg(0, 0x21c, 8, bytes(op_dat))
+    built, out = shadow_build(self.safety, stock, op, age_us)
+    return built, bytes(stock[0].data[0:8]), out
+
+  def test_white_wheel_copied_only_while_openpilot_may_steer(self):
+    for mads in (False, True):
+      for controls_allowed in (False, True):
+        for lateral in (False, True):
+          for crz_active in (0, 1):
+            with self.subTest(mads=mads, controls_allowed=controls_allowed, lateral=lateral, crz_active=crz_active):
+              self.safety.set_mads_params(mads, False, False)
+              self.safety.set_controls_allowed(controls_allowed)
+              self.safety.set_controls_allowed_lateral(lateral)
+              built, stock, out = self._white_shadow(CRZ_ACTIVE=crz_active)
+              steering = lateral or (controls_allowed and not mads)
+              self.assertEqual(steering, built)
+              if built:
+                expect = bytearray(stock)
+                expect[4] |= 0x20
+                self.assertEqual(bytes(expect), out)
+
+  def test_white_wheel_alone_changes_only_its_bit(self):
+    self.safety.set_mads_params(True, False, False)
+    self.safety.set_controls_allowed_lateral(True)
+    built, stock, out = self._white_shadow()
+    self.assertTrue(built)
+    self.assertEqual([4], [i for i in range(8) if stock[i] != out[i]])
+    self.assertEqual(0x20, stock[4] ^ out[4])
+
+  def test_no_white_wheel_unless_asked_fresh_and_not_probing(self):
+    self.safety.set_mads_params(True, False, False)
+    self.safety.set_controls_allowed_lateral(True)
+    self.assertFalse(self._white_shadow(white=False)[0])
+    self.assertTrue(self._white_shadow(age_us=249_999)[0])
+    self.assertFalse(self._white_shadow(age_us=250_000)[0])
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
+    self.safety.set_mads_params(True, False, False)
+    self.safety.set_controls_allowed_lateral(True)
+    self.assertFalse(self._white_shadow()[0])
+
+  def test_white_wheel_and_lead_together(self):
+    self._engage()
+    built, stock, out = self._white_shadow(op_distance=2)
+    expect = bytearray(stock)
+    expect[2] |= 0x80
+    expect[3] = (expect[3] & 0x1F) | (2 << 5)
+    expect[4] |= 0x20
+    self.assertTrue(built)
+    self.assertEqual(bytes(expect), out)
+
+  def test_openpilots_white_wheel_needs_no_engagement_to_send(self):
+    op_dat = bytearray(self._crz_ctrl(0)[0].data[0:8])
+    op_dat[4] |= 0x20
+    self.assertTrue(self._tx(make_msg(0, 0x21c, 8, bytes(op_dat))))
+
   def test_no_shadow_in_a_mode_without_a_slot(self):
     self.safety.set_safety_hooks(CarParams.SafetyModel.noOutput, 0)
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_shadow_slot())
