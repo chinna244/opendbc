@@ -470,6 +470,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
                               ("stock_addr", self._radar(), make_msg(0, 0x21c, 8, op), False),
                               ("op_addr", make_msg(0, 0x21c, 8, stock), self._accel_msg(0.), False),
                               ("op_distance", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(7), False),
+                              ("op_distance_6", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(6), False),
                               ("stock_len", make_msg(0, 0x21c, 7, stock[:7]), make_msg(0, 0x21c, 8, op), False),
                               ("op_len", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 7, op[:7]), False)):
       with self.subTest(case=name):
@@ -575,6 +576,18 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
           # openpilot's accel and stop bits go in, which an emergency never takes
           self.assertEqual(-1024, self._accel_raw(out))
           self.assertEqual((True, True, False), self._stop_bits(out))
+
+  def test_bit_40_is_cruise(self):
+    # bit 40 (byte 5 bit 0, unnamed in the DBC) is set in 1.2% of the radar's logged ACC frames
+    # (device_routes/tja_cts_route_28); the brake ECU's checksum leaves it out, and so does the race's
+    self._engage()
+    self._speed(0)
+    dat = bytes.fromhex("01ffe224a6810fc4")
+    self.assertEqual(crz_info_checksum(dat), dat[7])
+    built, out = self._build(make_msg(0, 0x21b, 8, dat), self._accel_msg(-1.0, stopping=True))
+    self.assertTrue(built)
+    self.assertEqual(-1024, self._accel_raw(out))
+    self.assertEqual((True, True, False), self._stop_bits(out))
 
   def _emergency(self, bits, **kwargs):
     return radar_emergency_msg(self.packer, RADAR_EMERGENCY_BITS[bits], **kwargs)
@@ -746,7 +759,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_stop_bits_only_at_a_crawl(self):
     self._engage()
-    for kph, expected in ((0, True), (2.9, True), (3.1, False), (30, False)):
+    for kph, expected in ((0, True), (2.99, True), (3.0, False), (30, False)):
       with self.subTest(kph=kph):
         self._speed(kph)
         _, out = self._build(self._radar(accel=1.9), self._accel_msg(-1.0, stopping=True))
@@ -759,8 +772,9 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
   def test_stopping_never_rides_an_accelerating_request(self):
     self._engage()
     self._speed(0)
-    _, out = self._build(self._radar(accel=1.9), self._accel_msg(0.5, stopping=True))
-    self.assertEqual((False, False, False), self._stop_bits(out))
+    for accel in (0.5, 1 / 1024):
+      _, out = self._build(self._radar(accel=1.9), self._accel_msg(accel, stopping=True))
+      self.assertEqual((False, False, False), self._stop_bits(out), accel)
     _, out = self._build(self._radar(accel=1.9), self._accel_msg(0.0, stopping=True))
     self.assertEqual((True, True, False), self._stop_bits(out))
     # and never together with the release pulse
@@ -787,6 +801,12 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
     self.assertEqual(stock[0].data[6] & 0xF0, out[6] & 0xF0)
     self.assertEqual(crz_info_checksum(out), out[7])
+    # the smallest go openpilot can ask for is a launch; no go is not, and openpilot's own bits go in
+    _, out = self._build(stock, self._accel_msg(1 / 1024))
+    self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
+    _, out = self._build(stock, self._accel_msg(0.))
+    self.assertEqual(0, self._accel_raw(out))
+    self.assertEqual((False, False, False), self._stop_bits(out))
 
   def test_the_radars_release_pulse_never_breaks_openpilots_stop(self):
     # the radar pulses when the body starts a hold it did not plan, with its own go accel: passed

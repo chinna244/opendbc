@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 731 tests, 3218444 calls
+# 733 tests, 3218601 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -193,7 +193,8 @@ caf7270209ca4c08 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 5d29dedfe23c64d4 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_an_emergency_never_races_disengaged
 5b24048616f42d1a opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_an_emergency_takes_the_harder_accel
 093de245ea9bc6b0 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_an_emergency_under_the_gas_is_the_radars_braking
-0b3a70b5147d3529 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_brake_disengage_with_acc_main_off
+f8bc7b3d285777c9 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_bit_40_is_cruise
+c50e722eca2eb7b4 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_brake_disengage_with_acc_main_off
 608e5fa4676228bf opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_brake_disengage_with_control_request
 af5224f04caa7b4e opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_buttons
 839b90bb7074c033 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_controls_allowed_lateral_steering
@@ -257,7 +258,7 @@ c206148b45dff74b opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 6e1fd3acce704cc7 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_non_realtime_limit_up
 6f46e12f17eab797 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_not_allow_user_brake_when_moving
 afdcb1abf2c82a2e opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_not_allow_user_regen_when_moving
-331d94510faf24e3 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_only_crz_ctrl_is_copied
+8e51e4c1bbe0d1c7 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_only_crz_ctrl_is_copied
 9bab5e7e062373cc opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_openpilots_lead_needs_no_engagement
 69771d05803850e4 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_openpilots_stop_bits_go_into_the_race_frame
 bd707c6ebb5bf549 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_pause_lateral_on_brake
@@ -289,9 +290,9 @@ be79326619f8a37a opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 6cbff2df0f4be949 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_steer_safety_check
 e620ca547011eef6 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_steering_disengage_with_control_request
 6fd63b6502a1e972 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stock_passthrough
-0c9a4667de6f92ba opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stop_bits_only_at_a_crawl
+708af9db3ac71f56 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stop_bits_only_at_a_crawl
 4c1fcadba049d1d2 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stopping_2_alone_asks_for_the_hold
-d018cfad4a378c3e opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stopping_never_rides_an_accelerating_request
+92f4f8df15aafd63 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_stopping_never_rides_an_accelerating_request
 78a7d0d63c797b7e opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_cars_safety_frames_always_pass
 58f8c0b01ebd7fab opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_copy_carries_openpilots_lead_and_nothing_else
 8ec50e257e2479a5 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_cx5_radars_cruise_frames_are_not_emergencies
@@ -304,7 +305,7 @@ e76439456c597225 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 3b8e7eb75e217514 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_race_runs_through_the_gas
 6de4657bf6b8af75 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_hard_braking_goes_through
 39db1e05f1c33c13 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_hold_keeps_its_own_bits
-4f5e0e436b6288ad opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_release_pulse_is_kept_only_for_a_launch
+91cb0bfb8ecdda84 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_release_pulse_is_kept_only_for_a_launch
 76920c0a9eaff356 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_release_pulse_never_breaks_openpilots_stop
 b00dbc51a404e983 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tja_button_never_pressed_on_the_car_side
 aee3944e99dbe5b3 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tx_hook_on_wrong_safety_mode
@@ -513,12 +514,13 @@ e6d187109bf6988a opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 f37f94ef0f981dd0 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_ok
 3d57e8dab80e5ab2 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_old_and_cross_pairs
 77e8a6d30d3d1be8 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_one_lost_frame_is_kept
-091f1ea5e61625f5 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_reason_is_the_controllers
+f0b96f1ed7c1a06f opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_one_missed_frame_next_to_the_wrap
+4eabda1bdf87e30f opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_reason_is_the_controllers
 8a2a79130530befe opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_refused_closing_frame
 7ed36c4e09c9f243 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_restart_drops_freshness
 38f1490b3d3ac2cd opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_restart_frame_alone_is_not_fresh
 97bd76587a6c040d opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_restart_two_zeros
-07eb11838c0cebbf opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_run_starts_on_ident
+0852ba891d496be9 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_run_starts_on_ident
 4a4a966df581beff opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_speed_age_is_drive_only
 7904214f2659fc40 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_speed_freshness
 b9af0d78886fb085 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_stale_armed

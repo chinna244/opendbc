@@ -518,6 +518,23 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertTrue(self._gate_case(lambda: frames((2, 3))))   # one missed frame across the wrap: tolerated
     self.assertFalse(self._gate_case(lambda: frames((3, 4))))
 
+  def test_gate_one_missed_frame_next_to_the_wrap(self):
+    # the missed frame is 15 (14 -> 1) or 2 (1 -> 3): tolerated like any other once the streak is long, so the frame
+    # after the gap renews the window and the next one keeps it
+    def frames(before, after):
+      self._slow()
+      for c in before:
+        self._fast_ctr(c)
+      for c in after:
+        self._advance(20000)
+        self._rx(self._angle_meas_msg(0))
+        self._fast_ctr(c)
+    self.assertTrue(self._gate_case(lambda: frames((12, 13, 14), (1, 2))))
+    self.assertTrue(self._gate_case(lambda: frames((14, 15, 1), (3, 4))))
+    # two missed frames are a break
+    self.assertFalse(self._gate_case(lambda: frames((12, 13, 14), (2, 3))))
+    self.assertFalse(self._gate_case(lambda: frames((14, 15, 1), (4, 5))))
+
   def test_gate_counter_jump(self):
     # [F9] the receiver contract: a jumped frame (flags right) counts for nothing, either way. The last fresh
     # frame keeps its 36 ms; two continuous frames after the jump are needed before one is fresh again.
@@ -892,8 +909,9 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._fast()
         self._fast()
       self.assertFalse(self._gate_case(non_ident_first), page)
-    # IDENT first is fine
+    # IDENT first is fine, and so is another page from counter 1 on
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._restart(), self._fast(), self._fast())))
+    self.assertTrue(self._gate_case(lambda: (self._arm(), self._slow(counter=1, page=angle.Page.LAW), self._fast())))
 
   def test_gate_unknown_page(self):
     for page in (6, 7):
