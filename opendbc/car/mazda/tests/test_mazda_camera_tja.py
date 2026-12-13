@@ -264,11 +264,11 @@ def test_random_sequences_never_refused(seed):
     panda.close()
 
 
-def test_smart_can_filter_config_takes_every_press():
-  # the car's config: alpha long through the Smart CAN Filter, with its own TX table
+def test_radar_race_config_takes_every_press():
+  # alpha long by the radar race (Radar Active), with its own TX table
   from opendbc.car.mazda.values import MazdaSafetyFlags
   cc, cs = controller()
-  panda = PandaFeed(MazdaSafetyFlagsSP.TJA_BUTTON | MazdaSafetyFlagsSP.CAN_FILTER, MazdaSafetyFlags.LONG | MazdaSafetyFlags.EPS_HW)
+  panda = PandaFeed(MazdaSafetyFlagsSP.TJA_BUTTON, MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.EPS_HW)
   try:
     panda.feed(run(cc, cs, 400, tja=3, v_ego=HWY) + run(cc, cs, 1, tja=0, v_ego=HWY) + run(cc, cs, 1400, tja=3, v_ego=HWY))
     assert panda.refused == []

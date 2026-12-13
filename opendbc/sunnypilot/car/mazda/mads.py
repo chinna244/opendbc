@@ -225,7 +225,7 @@ class MadsCarController:
       CS.camera_tja_stuck = True
     return can_sends
 
-  def update_mrcc_cleanup(self, CC, CC_SP, CS, handback_active: bool):
+  def update_mrcc_cleanup(self, CC, CC_SP, CS, handback_active: bool = False):
     # Undo the MRCC arm a physical TJA press causes: the wheel's press reaches every bus-0
     # ECU directly, so the button the driver declared as the lateral switch also arms cruise.
     # Answer with the driver's own MRCC master press until raw PEDALS confirms the arm is gone.
@@ -307,7 +307,7 @@ class MadsCarController:
 
     return can_sends
 
-  def update_white_hud(self, CC, CC_SP, CS, handback_active: bool) -> bool:
+  def update_white_hud(self, CC, CC_SP, CS, handback_active: bool = False) -> bool:
     """Whether the alert frame carries the white wheel.
 
     On a TJA-declared car with MADS active and cruise fully off, or with openpilot steering and
@@ -317,15 +317,15 @@ class MadsCarController:
     closed, and a white wheel HUD state that became unsafe is withdrawn immediately, outside
     the cadence.
     """
+    # the radar teardown's hand-back (handback_active) leaves who owns the arm ambiguous
     session_ambiguous = handback_active or CC_SP.stockEcuHandBack
     mrcc_off = (not session_ambiguous and not CS.mrcc_armed_raw and
                 not CS.cruise_available and not CS.cruise_enabled)
     # Alpha long engaged with openpilot owning cruise: openpilot steering and cruising carries the
     # white state too, and with it the dash's lane lines (routes 00000097 to 0000013e drew them only
-    # from TJA=2 frames). Owned = the radar held silent (UDS), or the Smart CAN Filter's confirmed
-    # mode: that radar stays online and reads this frame with its main on in standby, its cruise
-    # frames kept off the car by the board (the user's 2026-11-15 choice).
-    owned = self.can_filter.control_active if self.can_filter is not None else self.radar_session.control_active
+    # from TJA=2 frames). Owned = the radar held silent (UDS, the radar teardown). Under the race the live
+    # radar sends its own CRZ_CTRL, lane lines included.
+    owned = self.radar_session.control_active
     cruising = (not session_ambiguous and CC.enabled and CC.latActive and owned and
                 CS.radar_bus_healthy and CS.out.canValid)
 

@@ -5,7 +5,7 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
 The radar UDS session: RadarSessionManager's bounds on its own, then what goes on the bus in
-each state driven through the real CarController.update_longitudinal.
+each state driven through the real CarController.update_teardown.
 """
 import pytest
 
@@ -16,9 +16,19 @@ from opendbc.car.mazda.carcontroller import CRUISE_REQUEST_SETTLE_FRAMES, RADAR_
 from opendbc.car.mazda.radar_session import RADAR_SESSION_LIMIT_FRAMES, RADAR_RESTORE_FRAMES, RADAR_UDS_STEP, RadarSessionManager, \
   RadarSessionState
 from opendbc.car.mazda.tests.conftest import (CRZ_CTRL, CRZ_INFO, RADAR_STATIC, RADAR_UDS, SESSION_DFLT_DAT, SESSION_PROG_DAT,
-                                              TESTER_PRESENT_DAT, LongCtrlState, car_controller, car_interface, frames, step_long)
+                                              TESTER_PRESENT_DAT, LongCtrlState, car_controller, car_interface, frames, step_teardown)
 from opendbc.car.mazda.values import CarControllerParams
 from opendbc.sunnypilot.car.stock_ecu import StockEcuState
+
+
+@pytest.fixture
+def cc(teardown_cc):
+  return teardown_cc
+
+
+@pytest.fixture
+def cs(teardown_cs):
+  return teardown_cs
 
 
 class RadarSessionManager(RadarSessionManager):
@@ -159,7 +169,7 @@ class TestRadarSessionBounds:
 def boot_step(cc, cs, stock_radar_alive, fsc_settled, handback=False, cruise_engaged=False, standstill=True,
               stock_radar_gone=None, buttons=(), available=False):
   # standstill=True models the parked boot; actively silencing a live radar is gated on it
-  return step_long(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False, available=available,
+  return step_teardown(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False, available=available,
                    stock_radar_alive=stock_radar_alive, stock_radar_gone=stock_radar_gone, fsc_settled=fsc_settled,
                    handback=handback, cruise_engaged=cruise_engaged, standstill=standstill, buttons=buttons)
 
@@ -438,7 +448,7 @@ class TestControllerStatus:
     assert cc.stock_ecu_state == StockEcuState.STARTING
     boot_step(cc, cs, stock_radar_alive=True, fsc_settled=True)
     assert cc.radar_session.state == RadarSessionState.SILENCING
-    car_cruise = car_controller(alpha_long=True)
+    car_cruise = car_controller(alpha_long=True, teardown=True)
     boot_step(car_cruise, cs, stock_radar_alive=True, fsc_settled=True, cruise_engaged=True)
     assert car_cruise.stock_ecu_state == StockEcuState.STOCK_CRUISE_ON
 
@@ -447,7 +457,7 @@ class TestControllerStatus:
 
   def test_carstate_reads_the_controllers_session(self):
     # one session, run by the controller: carstate never keeps a copy of its own
-    CI = car_interface()
+    CI = car_interface(teardown=True)
     assert CI.CS.radar_session is CI.CC.radar_session
 
   def test_ready_follows_carstate_guard(self, cc, cs):
@@ -467,7 +477,7 @@ class TestCruiseRequestTakeover:
 
   @pytest.fixture
   def cc(self):
-    return car_controller(alpha_long=True, cruise_requested=False)
+    return car_controller(alpha_long=True, teardown=True, cruise_requested=False)
 
   def test_no_banner_before_the_first_frame(self, cc):
     # card publishes the state from ignition, seconds before the first controls frame
@@ -523,7 +533,7 @@ class TestCruiseRequestTakeover:
 
 
 def radar_step(cc, cs, alive, main=True, standstill=True, buttons=(), cruise_engaged=False, set_allowed=True):
-  return step_long(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False,
+  return step_teardown(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False,
                    available=main, stock_radar_alive=alive, fsc_settled=True, standstill=standstill,
                    cruise_engaged=cruise_engaged, buttons=buttons,
                    radar_was_silenced=cs.radar_was_silenced,  # carstate's latch carries over, as on the car
@@ -546,7 +556,7 @@ class TestCruiseOffHandback:
 
   @pytest.fixture
   def cc(self):
-    return car_controller(alpha_long=True, cruise_requested=False)
+    return car_controller(alpha_long=True, teardown=True, cruise_requested=False)
 
   @pytest.mark.parametrize("standstill", [True, False])
   def test_main_off_hands_back(self, cc, cs, standstill):
@@ -768,7 +778,7 @@ class TestRealStop:
 
   @pytest.fixture
   def cc(self):
-    cc = car_controller(alpha_long=True, cruise_requested=False)
+    cc = car_controller(alpha_long=True, teardown=True, cruise_requested=False)
     cc.radar_session.moving_open = False
     return cc
 
@@ -800,7 +810,7 @@ class TestAlphaLongRequest:
 
   @pytest.fixture
   def cc(self):
-    return car_controller(alpha_long=True, cruise_requested=False)
+    return car_controller(alpha_long=True, teardown=True, cruise_requested=False)
 
   def long_stop_takes_over(self, cc, cs):
     sent = False
@@ -868,7 +878,7 @@ class TestAlphaLongRequestEnds:
 
   @pytest.fixture
   def cc(self):
-    return car_controller(alpha_long=True, cruise_requested=False)
+    return car_controller(alpha_long=True, teardown=True, cruise_requested=False)
 
   def to_programming(self, cc, cs):
     radar_step(cc, cs, alive=True, buttons=(ButtonType.resumeCruise,))
@@ -878,7 +888,7 @@ class TestAlphaLongRequestEnds:
 
   def test_a_refused_takeover_ends_the_request(self, cc, cs):
     self.to_programming(cc, cs)
-    step_long(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False, available=True,
+    step_teardown(cc, cs, long_active=False, accel=0., long_state=LongCtrlState.off, lead_visible=False, available=True,
               stock_radar_alive=True, fsc_settled=True, standstill=True, radar_session_refused=True,
               radar_was_silenced=cs.radar_was_silenced, stock_set_allowed=True)
     assert cc.radar_session.silencing_failed

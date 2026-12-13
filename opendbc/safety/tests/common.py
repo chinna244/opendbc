@@ -1158,10 +1158,13 @@ class SafetyTest(SafetyTestBase):
             if attr.startswith('TestHyundaiCanfdLFASteeringCCNC') and current_test.startswith('TestSubaruPreglobal'):
               tx = list(filter(lambda m: m[0] not in [0x161, ], tx))
 
-            # the Mazda modes share the steering, HUD and button messages, and the Smart CAN Filter mode
-            # (this fork) the cruise messages of the longitudinal mode: a message the current mode sends itself
+            # the Mazda modes share the steering, HUD and button messages; the radar modes CRZ_CTRL too (the teardown's own,
+            # the race's dash lead)
             if attr.startswith('TestMazda') and current_test.startswith('TestMazda'):
-              tx = list(filter(lambda m: m[0] not in [0x243, 0x440, 0x09d] and [m[0], m[1]] not in self.TX_MSGS, tx))
+              mazda_radar = ('TestMazdaRadarRace', 'TestMazdaRadarTeardown')
+              shared = [0x21c] if attr.startswith(mazda_radar) and current_test.startswith(mazda_radar) else []
+              # fork: a message the current mode sends itself (the Auto Hold press, the camera TJA press) is shared too
+              tx = list(filter(lambda m: m[0] not in [0x243, 0x440, 0x09d, *shared] and [m[0], m[1]] not in self.TX_MSGS, tx))
 
             # Volkswagen MQB longitudinal actuating message overlaps with the Subaru lateral actuating message
             if attr == 'TestVolkswagenMqbLongSafety' and current_test.startswith('TestSubaru'):

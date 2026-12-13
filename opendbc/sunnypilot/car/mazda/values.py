@@ -12,8 +12,6 @@ class MazdaSafetyFlagsSP:
   DEFAULT = 0
   # The physical TJA button is the MADS lateral switch; MRCC no longer drives the main edge.
   TJA_BUTTON = 1
-  # The Smart CAN Filter: FILTER_CTRL (0x2A0) may go out, the UDS takeover and synthetic radar frames may not.
-  CAN_FILTER = 2
   # Auto Hold's button (0x203) may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
   AUTO_HOLD = 4
 
@@ -26,8 +24,10 @@ class MazdaFlagsSP(IntFlag):
   # samples, zero residual, zoompilot/opendbc#7); NA and non-Oceania export clusters show the
   # CAN value exactly. Keyed on the Oceania WMI, so cruiseState.speedCluster is the dash number.
   OCEANIA_CLUSTER = 2
-  # A Smart CAN Filter sits between the radar and the car, declared by the driver: under alpha long it keeps
-  # the radar online in place of the UDS takeover (opendbc/car/mazda/can_filter.py).
-  CAN_FILTER = 4
-  # Turn Auto Hold on once per ignition, so ignition off sets the parking brake (opendbc/car/mazda/auto_hold.py).
-  AUTO_HOLD = 8
+  # The angle EPS's trial switch, read at car start, for an A/B on the car (opendbc car/mazda/angle.py): the model is
+  # told the EPS loop's delay alone, without PLAN_LEAD_S (param MazdaEpsAnglePlanLead off; default on). (8 and 16 were
+  # the older firmwares' low-speed hold and roll boost switches.)
+  ANGLE_NO_PLAN_LEAD = 4
+  # fork: turn Auto Hold on once per ignition, so ignition off sets the parking brake (opendbc/car/mazda/auto_hold.py).
+  # 32: 4 is upstream's ANGLE_NO_PLAN_LEAD and 8/16 are retired upstream bits.
+  AUTO_HOLD = 32

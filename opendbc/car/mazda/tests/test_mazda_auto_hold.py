@@ -279,7 +279,7 @@ class TestPanda:
 
   def test_frame_cap_per_press_and_stock_long(self):
     sp = MazdaSafetyFlagsSP.AUTO_HOLD
-    for param, sp_param in ((MazdaSafetyFlags.LONG, sp), (MazdaSafetyFlags.LONG, sp | MazdaSafetyFlagsSP.CAN_FILTER), (0, sp)):
+    for param, sp_param in ((MazdaSafetyFlags.LONG, sp), (MazdaSafetyFlags.RADAR_RACE, sp), (0, sp)):
       self.init(sp=sp_param, param=param)
       t = 10_000_000
       for _ in range(3):
