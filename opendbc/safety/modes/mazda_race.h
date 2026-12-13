@@ -46,7 +46,7 @@ static bool mazda_race_allowed(void) {
 #define MAZDA_RACE_FRESH_US 60000U
 #define MAZDA_RACE_HOLD_US 1000000U
 
-// The radar's CRZ_INFO with openpilot's accel in it, sent 4 ms after the radar's frame with the
+// The radar's CRZ_INFO with openpilot's accel in it, sent right after the radar's frame with the
 // counter the radar uses next. The PCM rejects a repeated counter (holding the last accepted
 // value) and accepts any other, so the radar's next frame is the one it drops. Everything but the
 // accel and openpilot's standstill bits (below) is the radar's: ACC_ACTIVE, status, and its own

@@ -5,7 +5,7 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-mazda.h with MAZDA_PARAM_ANGLE: the angle EPS (wire protocol M1, opendbc car/mazda/angle.py).
+mazda_angle.h, MAZDA_PARAM_ANGLE: the angle EPS (wire protocol M1, opendbc car/mazda/angle.py).
 
 0x243 carries M1 angle frames only. STANDBY must carry the wheel angle; DRIVE is checked against the
 CX-5 2022 vehicle model at speed - 1 m/s (3.6 m/s^2, 3.6 m/s^3), 250 deg/s, the EPS's 470 deg cap, and is
@@ -43,8 +43,8 @@ ANGLE = MazdaSafetyFlags.ANGLE
 TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE,
                  MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
 DT_US = 10000  # 100 Hz
-RATE_MAX = 25  # 0.1 deg per frame, mazda.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
-CAL_ID = angle.CAL_ID  # the listed pair's (mazda.h MAZDA_ANGLE_CAL_ID)
+RATE_MAX = 25  # 0.1 deg per frame, mazda_angle.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
+CAL_ID = angle.CAL_ID  # the listed pair's (mazda_angle.h MAZDA_ANGLE_CAL_ID)
 # every pair an earlier firmware was driven on, the void 2.8 trials' and r9a's v12 block: refused now
 OLD_PAIRS = ((0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0E, 0x7228), (0x0E, 0xEF73), (0x0F, 0x6073),
              (0x10, 0x6073), (0x10, 0x1598), (0x10, 0x7228), (0x10, 0xEF73),
@@ -760,7 +760,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
                          (hex(build), hex(cal_id)))
 
   def test_gate_listed_pair(self):
-    # the IDENT page's (BUILD, CAL_ID) must be the one listed pair (angle.BUILD_ID / CAL_ID, mazda.h MAZDA_ANGLE_BUILD /
+    # the IDENT page's (BUILD, CAL_ID) must be the one listed pair (angle.BUILD_ID / CAL_ID, mazda_angle.h MAZDA_ANGLE_BUILD /
     # MAZDA_ANGLE_CAL_ID)
     self.assertEqual(set(angle.FIRMWARES), {(angle.BUILD_ID, angle.CAL_ID)})
     payload = [angle.BUILD_ID, *CAL_ID.to_bytes(2, "big")]

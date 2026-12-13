@@ -126,7 +126,7 @@ def test_gas_override_keeps_the_plan(cc, cs):
 
 @pytest.mark.parametrize("plan, radar, expected", [(-2.0, -0.3, -0.3), (-2.0, 0.5, 0.), (0.5, -1.0, 0.5)])
 def test_gas_override_brakes_no_harder_than_the_radar(cc, cs, plan, radar, expected):
-  """As the panda enforces (mazda.h): stock's braking envelope through a press."""
+  """As the panda enforces (mazda_race.h): stock's braking envelope through a press."""
   for _ in range(300):
     step_long(cc, cs, long_active=False, enabled=True, long_state=OFF, gas=True, plan_accel=plan, radar_accel=radar,
               cruise_engaged=True, v_ego=10.)

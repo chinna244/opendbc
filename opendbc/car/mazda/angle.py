@@ -54,13 +54,13 @@ DEG_TO_CAN = 10
 # ---- 0x6B2 / 0x6B3 (protocol_m1.md section 3) ----
 FB_FAST_ADDR = 0x6B2
 FB_SLOW_ADDR = 0x6B3
-# The EPS firmware angle mode runs on, as the (BUILD, CAL_ID) pair the 0x6B3 IDENT page reports (mazda.h
+# The EPS firmware angle mode runs on, as the (BUILD, CAL_ID) pair the 0x6B3 IDENT page reports (mazda_angle.h
 # mazda_angle_firmware_known, the same pair, checked by test). CAL_ID is the CRC-16/CCITT-FALSE of the calibration block
 # (spec consts.cal_id_of), so the pair pins both the code and the tune openpilot steers with. One pair (owner, 2026-12-11:
 # every car runs the current firmware, no backwards compatibility): any other build or calibration is refused for the
 # ignition with a permanent cause that says which side needs updating (Cause.BUILD_OLD: the EPS, flash it; BUILD_NEW:
 # openpilot; CAL_UNKNOWN: the EPS's calibration, flash it). The earlier firmwares (0x0A, 0x0C, 0x0D, 0x10) are no longer driven;
-# eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda.h, in
+# eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda_angle.h, in
 # the same change. The calibration block is unchanged from 0x10 (v3, revision 2.8), so CAL_ID alone does not tell v3
 # from v4: the build is checked with it, and (0x10, CAL_ID) is refused.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
@@ -150,7 +150,7 @@ class Cause(IntEnum):
 # CarState.angle_fault_self_clearing, true only while the angle path's steerFaultTemporary rests on one of these alone.
 SELF_CLEARING_CAUSES = frozenset({Cause.CALL_GAP, Cause.STATE_FAULT})
 
-# ---- the panda's row: mazda.h MAZDA_ANGLE_LIMITS / MAZDA_ANGLE_PARAMS, the spec's consts.panda_row() ----
+# ---- the panda's row: mazda_angle.h MAZDA_ANGLE_LIMITS / MAZDA_ANGLE_PARAMS, the spec's consts.panda_row() ----
 # The EPS clamp and jump rows were generated never tighter than this model, so the panda is the
 # limit that binds. The vehicle model is the CX-5 2022's (MAZDA_CX5_2022: wheelbase 2.698,
 # steerRatio 18.1, centerToFront 0.41 wb, tireStiffnessFactor 1.0).
@@ -392,7 +392,7 @@ def decode_slow(dat: bytes | bytearray) -> dict:
 
 
 def slow_frame_ok(slow: dict) -> bool:
-  """A 0x6B3 this code speaks (mazda.h mazda_angle_rx_unchecked): LAYOUT 4 on every frame, a page layout 4
+  """A 0x6B3 this code speaks (mazda_angle.h mazda_angle_rx_unchecked): LAYOUT 4 on every frame, a page layout 4
   has, BUILD_ID on IDENT pages, and a run (counter 0) that starts on IDENT. Anything else is sticky."""
   if slow["layout"] != LAYOUT_VERSION or slow["page"] > max(Page):
     return False
@@ -406,7 +406,7 @@ class AngleFeedback:
 
   Kept out of the CANParser on purpose: the frames come and go with the EPS's output path, so they
   must never count toward canValid, and their checksum and counter are checked here exactly as the
-  panda checks them (mazda.h mazda_angle_rx_unchecked):
+  panda checks them (mazda_angle.h mazda_angle_rx_unchecked):
   - a frame counts only with a good checksum and length;
   - counter 0 starts a new run: everything before it stops counting (freshness, the engage hold). A run starts with
     one or more counter-0 frames (revision 2.5): each one restarts again, and their number is never counted;

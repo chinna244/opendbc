@@ -25,7 +25,7 @@ def crz_info_checksum(dat: bytes) -> int:
   return 0xFF - ((sum(dat[:5]) + (dat[5] & 0xF0) + (dat[6] & 0x3F)) & 0xFF)
 
 
-# The radar's CRZ_INFO is the one checked frame: the race copies it (mazda.h). Its counter is the
+# The radar's CRZ_INFO is the one checked frame: the race copies it (mazda_race.h). Its counter is the
 # DBC's COUNTER, which the parser checks by name.
 MAZDA_CHECKSUM_FIELDS = {0x21b: ("CHKSUM",)}
 
@@ -35,13 +35,13 @@ def mazda_checksum(address: int, sig, d: bytearray) -> int:
 
 
 # CRZ_INFO's fields that never change in the radar's cruise frames (byte 0 0x01, the second accel field
-# at 0.0). A frame without them is an emergency to the panda's race (mazda.h, mazda_radar_frame_acc_only).
+# at 0.0). A frame without them is an emergency to the panda's race (mazda_race.h, mazda_radar_frame_acc_only).
 CRZ_INFO_IDLE = {"ERROR_STATUS": 1, "STATIC_1": 0x7ff}
 
 
 def create_accel_request(packer, counter, accel, stopping=False, resume_unlatching=False):
   """openpilot's request for the panda's race slot. The panda takes ACCEL_CMD and the standstill
-  bits from it and puts them in the live radar's next CRZ_INFO (mazda.h, mazda_race_build); the
+  bits from it and puts them in the live radar's next CRZ_INFO (mazda_race.h, mazda_race_build); the
   rest is a well-formed engaged frame so the request reads sensibly in logs."""
   values = {
     **CRZ_INFO_IDLE,
@@ -89,7 +89,7 @@ RACE_LEAD_LEVEL = 1
 
 
 def create_lead_request(packer, lead_shown):
-  """openpilot's dash lead (LeadIcon) for the panda's shadow slot under the radar race (mazda.h, mazda_shadow_build)."""
+  """openpilot's dash lead (LeadIcon) for the panda's shadow slot under the radar race (mazda_race.h, mazda_shadow_build)."""
   return packer.make_can_msg("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_shown),
                                              "RADAR_LEAD_RELATIVE_DISTANCE": RACE_LEAD_LEVEL if lead_shown else 0})
 

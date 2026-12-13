@@ -78,13 +78,13 @@ class CarControllerParams:
   LONG_STEP = 2
   # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the stand-in radar static and track frames at 10 Hz.
   RADAR_STEP = 10
-  # Radar race: openpilot's dash lead for the panda's shadow slot at 10 Hz (mazda.h keeps it 250 ms).
+  # Radar race: openpilot's dash lead for the panda's shadow slot at 10 Hz (mazda_race.h keeps it 250 ms).
   LEAD_STEP = 10
   FSC_SETTLE_T = 1.0           # two CAM_LANEINFO frames past the camera's boot marker before the teardown may start
   STOCK_RADAR_ALIVE_T = 0.05   # a normal CRZ_INFO gap; it does not establish ownership
   STOCK_RADAR_GUARD_T = 1.27   # silence before ownership is trusted, ~12x the longest stock gap
   STOCK_RADAR_ACK_GUARD_T = 0.25  # the same once the radar acknowledged our programming request
-  # Both PEDALS cruise bits low this many samples (100 Hz) is a main-off under the teardown; mazda.h's
+  # Both PEDALS cruise bits low this many samples (100 Hz) is a main-off under the teardown; mazda_teardown.h's
   # MAZDA_MAIN_OFF_DEBOUNCE.
   MAIN_OFF_DEBOUNCE_SAMPLES = 10
 
@@ -283,7 +283,7 @@ class MazdaSafetyFlags(IntFlag):
   # 4 was the legacy-firmware copy of this bit until 2026-10: do not reuse it, an older car side
   # may still send it.
   EPS_HW = 2
-  # Longitudinal by racing the live radar's CRZ_INFO (mazda.h, mazda_race_build).
+  # Longitudinal by racing the live radar's CRZ_INFO (mazda_race.h, mazda_race_build).
   RADAR_RACE = 8
   # The race holds the bus over a PCM read that would land between the radar's frame and ours. The
   # Mitsubishi PCM (PX2G-*) reads CRZ_INFO on its own 20 ms schedule and needs it; Denso PCMs check

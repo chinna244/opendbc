@@ -5,7 +5,7 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-Negative controls for the angle EPS's panda rules (mazda.h MAZDA_PARAM_ANGLE, telemetry layout 4, spec revision 2.5.1): each
+Negative controls for the angle EPS's panda rules (mazda_angle.h MAZDA_PARAM_ANGLE, telemetry layout 4, spec revision 2.5.1): each
 mutant below is a deliberate, plausible bug in the angle path, built from a temp copy (the worktree is
 never edited). The safety library is rebuilt from a patched copy of
 opendbc/safety in a temp dir and the Mazda safety tests run against it; every mutant must make at
