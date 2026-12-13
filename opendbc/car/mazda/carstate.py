@@ -134,6 +134,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.race_echo_stale = False
     self.race_stale_frames = 0
     self.race_settled_frames = 0
+    # The PCM's echo lost the race (not its cruise inhibit) at least once this drive; card publishes it as
+    # CarStateZP.radarRaceLost, and on an engine part the race is not verified on selfdrived stores the part
+    # so the race is not offered for it again (long_mode.RACE_LOST_PARAM).
+    self.race_lost = False
 
     # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar is silenced over UDS and openpilot stands
     # in for it, so cruise state comes from PEDALS and engagement waits on a guard that the radar is
@@ -320,6 +324,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.race_radar_taken.clear()
 
     lost = sum(self.race_radar_taken) >= CarControllerParams.RACE_RADAR_TAKEN or self.race_stale_frames >= RACE_FREEZE_FRAMES
+    self.race_lost = self.race_lost or lost
     return cp.vl["CRZ_EVENTS"]["CRUISE_INHIBIT"] == 1 or lost
 
   def update_lkas_arming(self, lkas_setting_invalid: bool) -> None:

@@ -72,7 +72,7 @@ def radar_fw(version: bytes) -> structs.CarParams.CarFw:
   return car_fw(Ecu.fwdRadar, 0x764, version)
 
 
-# The test car's engine: the PX2 class the race is offered on (values.RACE_PCM_PREFIXES), as on the CX-5 2022.
+# The test car's engine: a PX2 part the race is verified on (values.race_pcm), as on the CX-5 2022.
 TEST_PCM_FW = b'PX2G-188K2-H\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
 
 
