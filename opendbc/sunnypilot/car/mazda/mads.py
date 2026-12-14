@@ -311,7 +311,7 @@ class MadsCarController:
     """Whether the alert frame carries the white wheel.
 
     On a TJA-declared car with MADS active and cruise fully off, or with openpilot steering and
-    cruising under alpha long that owns cruise (radar held silent, or the Smart CAN Filter), the white-wheel TJA=2 state
+    cruising under alpha long (radar held silent, or the radar race with cruise armed or engaged), the white-wheel TJA=2 state
     is XORed into the camera's current payload, but only onto an exact allowlisted idle base:
     TJA=2 is not display-only, the body reads the same frame. Every cruise interaction fails
     closed, and a white wheel HUD state that became unsafe is withdrawn immediately, outside
@@ -323,19 +323,24 @@ class MadsCarController:
                 not CS.cruise_available and not CS.cruise_enabled)
     # Alpha long engaged with openpilot owning cruise: openpilot steering and cruising carries the
     # white state too, and with it the dash's lane lines (routes 00000097 to 0000013e drew them only
-    # from TJA=2 frames). Owned = the radar held silent (UDS, the radar teardown). Under the race the live
-    # radar sends its own CRZ_CTRL, lane lines included; the white wheel
-    # rides the panda's copy of it (carcontroller update_longitudinal, mazda.h mazda_shadow_build).
-    owned = self.radar_session.control_active
-    cruising = (not session_ambiguous and CC.enabled and CC.latActive and owned and
-                CS.radar_bus_healthy and CS.out.canValid)
+    # from TJA=2 frames). Owned = the radar held silent (UDS, the radar teardown).
+    # Under the race the live radar's own CRZ_CTRL reaches the cluster, and the radar sets its white bit (byte 4 0x20) from
+    # this frame's TJA=2 (route 00000023 t=217-229, 20-40 ms after ours, seen with its cruise off). A white bit on the
+    # panda's copy alone alternated with the radar's own frame and the dash flickered (routes 00000029, 0000002a). With
+    # cruise armed and not engaged the stock camera sends TJA=2 itself while openpilot steers (route 00000029 t=52-69).
+    owned = self.radar_session.control_active and CS.radar_bus_healthy
+    race_cruise = self.radar_race and CC_SP.mads.active and (CS.mrcc_armed_raw or CS.cruise_available or CS.cruise_enabled)
+    cruising = not session_ambiguous and CC.latActive and CS.out.canValid and ((CC.enabled and owned) or race_cruise)
 
     # Every button a TJA wheel carries: TJA, MRCC, SET+/-, RES, DISTANCE, plus the
     # synthesized ICBM set presses and openpilot's own cancel/resume.
-    button_activity = (CS.tja_button or CS.mrcc_button or CS.cancel_button or CS.resume_button or
-                       CS.accel_button or CS.decel_button or CS.distance_button or
-                       CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS or
-                       CC.cruiseControl.cancel or CC.cruiseControl.resume)
+    speed_buttons = (CS.resume_button or CS.accel_button or CS.decel_button or CS.distance_button or
+                     CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS or CC.cruiseControl.resume)
+    # With the race's cruise engaged the set-speed buttons only move the set speed: the dash's white wheel stays on through
+    # them (it is the radar's, so a TJA=2 gap was a dash gap). TJA, MRCC and cancel still withdraw it.
+    if race_cruise and CS.cruise_enabled:
+      speed_buttons = False
+    button_activity = (CS.tja_button or CS.mrcc_button or CS.cancel_button or CC.cruiseControl.cancel or speed_buttons)
 
     white_allowed = (
       bool(self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON) and

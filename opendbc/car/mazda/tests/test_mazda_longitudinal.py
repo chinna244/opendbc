@@ -78,30 +78,29 @@ def white(dat: bytes) -> bool:
   return bool(dat[4] & 0x20)
 
 
-@pytest.mark.parametrize("mads_active, available, engaged, expect", [
-  (True, True, True, True),     # openpilot steering and cruising
-  (True, True, False, True),    # MADS steering, cruise on but not engaged (the teardown's cruise_on)
-  (True, False, False, False),  # cruise fully off: the camera's TJA=2 frame owns the white wheel
-  (False, True, True, False),   # openpilot not steering
-  (False, False, False, False),
+@pytest.mark.parametrize("hud_white", [True, False])
+@pytest.mark.parametrize("mads_active, available, engaged", [
+  (True, True, True), (True, True, False), (True, False, False), (False, True, True), (False, False, False),
 ])
-def test_lead_request_carries_the_white_wheel_while_mads_steers_with_cruise_on(cc, cs, mads_active, available, engaged,
-                                                                                 expect):
-  """Under the race the radar's CRZ_CTRL reaches the cluster; the panda copies our byte 4 0x20 into it
-  (mazda_shadow_build), as the teardown's own CRZ_CTRL carries it. Nothing else of the request changes."""
+def test_lead_request_white_follows_the_tja_frame(cc, cs, hud_white, mads_active, available, engaged):
+  """The panda's copy of the radar's CRZ_CTRL carries byte 4 0x20 exactly while our CAM_LANEINFO carries TJA=2,
+  the frame the radar draws its own white wheel from: a white bit on the copy alone alternates with the radar's
+  frame on the bus and the dash flickers (routes 00000029, 0000002a). Nothing else of the request changes."""
+  cc.mads_white_hud_on_bus = hud_white
   reqs = lead_requests(cc, cs, seconds(1.0), mads_active=mads_active, available=available, cruise_engaged=engaged,
                        long_active=engaged, radar_acc_active=engaged, lead_visible=False, v_ego=10.)
-  assert reqs and all(white(r) == expect for r in reqs)
+  assert reqs and all(white(r) == hud_white for r in reqs)
   assert all(r[:4] + bytes([r[4] & 0xDF]) + r[5:] == bytes(8) for r in reqs)
 
 
 def test_white_wheel_change_goes_out_at_once(cc, cs):
   """The bit is withdrawn (and raised) on the next frame, not at the next 10 Hz slot."""
-  kw = dict(available=True, cruise_engaged=True, lead_visible=False, v_ego=10.)
-  lead_requests(cc, cs, seconds(0.5) + 1, mads_active=True, **kw)
-  for mads_active in (False, True):
-    reqs = frames(step_long(cc, cs, mads_active=mads_active, **kw), CRZ_CTRL)
-    assert len(reqs) == 1 and white(reqs[0]) == mads_active
+  kw = dict(available=True, cruise_engaged=True, lead_visible=False, v_ego=10., mads_active=True)
+  lead_requests(cc, cs, seconds(0.5) + 1, **kw)
+  for hud_white in (True, False, True):
+    cc.mads_white_hud_on_bus = hud_white
+    reqs = frames(step_long(cc, cs, **kw), CRZ_CTRL)
+    assert len(reqs) == 1 and white(reqs[0]) == hud_white
 
 
 def test_request_carries_the_shaped_command(cc, cs):

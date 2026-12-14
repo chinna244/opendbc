@@ -17,7 +17,7 @@ from opendbc.sunnypilot.car.mazda.mads import MADS_HUD_SAFE_BASE_PAYLOADS, MADS_
   white_hud_allowlist_base
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
-from opendbc.car.mazda.tests.conftest import (CAM_LANEINFO, SendButtonState, VisualAlert, car_controller,
+from opendbc.car.mazda.tests.conftest import (CAM_LANEINFO, CRZ_CTRL, SendButtonState, VisualAlert, car_controller,
                                                mazda_car_state, packer, step)
 
 BASE = bytes.fromhex("4201000000001040")  # the canonical OFF-family idle base
@@ -134,6 +134,86 @@ class TestWhiteWheelGate:
     assert not cc.mads_white_hud_on_bus
 
 
+
+
+class TestRaceWhiteWheel:
+  """Under the radar race the live radar sends its own CRZ_CTRL and sets the white bit in it from our TJA=2 frame
+  (route 00000023 t=217-229), so openpilot steering with cruise armed or engaged carries TJA=2 on CAM_LANEINFO, and the
+  panda's copy carries the bit exactly then (routes 00000029/0000002a flickered from a copy-only bit). The radar was seen
+  doing so with its cruise off; with it engaged is unproven on the car."""
+  KW = dict(mads_active=True, lat_active=True, cam_laneinfo_raw=BASE, cam_laneinfo_live=True, mrcc_armed_raw=True)
+
+  @pytest.mark.parametrize("engaged", [False, True])
+  def test_white_with_cruise_armed_or_engaged(self, engaged):
+    cc, cs = tja_controller()
+    assert cc.radar_race
+    hud, sends = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=True, cruise_engaged=engaged, long_active=engaged)
+    assert any(is_white(d) for _, d in hud) and cc.mads_white_hud_on_bus
+    reqs = [d for a, d, b in sends if a == CRZ_CTRL and b == 0]
+    assert reqs and bool(reqs[-1][4] & 0x20)
+
+  @pytest.mark.parametrize("deny,over", [
+    ("MADS off", dict(mads_active=False)),
+    ("not steering", dict(lat_active=False)),
+    ("CAN invalid", dict(can_valid=False)),
+    ("stock ECU hand-back", dict(handback=True)),
+    ("visual alert", dict(visual_alert=VisualAlert.steerRequired)),
+    ("wheel button held", dict(tja_button=1)),
+    ("MRCC button held", dict(mrcc_button=1)),
+    ("cancel button held", dict(cancel_button=1)),
+    ("openpilot cancel", dict(cancel=True)),
+    ("stale camera frame", dict(cam_laneinfo_live=False)),
+    ("unknown camera payload", dict(cam_laneinfo_raw=b"\xff" * 8)),
+    ("no camera payload", dict(cam_laneinfo_raw=None)),
+  ])
+  def test_denies_hold(self, deny, over):
+    cc, cs = tja_controller()
+    kw = {**self.KW, "available": True, **over}
+    hud, sends = drive(cc, cs, 2 * CADENCE + 5, **kw)
+    assert not any(is_white(d) for _, d in hud), deny
+    assert not any(d[4] & 0x20 for a, d, b in sends if a == CRZ_CTRL), deny
+
+  def test_white_as_soon_as_cruise_arms(self):
+    # PEDALS arms before the radar's CRZ_AVAILABLE: no gap at the arm
+    cc, cs = tja_controller()
+    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=False, cruise_available=False, cruise_enabled=False)
+    assert any(is_white(d) for _, d in hud) and cc.mads_white_hud_on_bus
+
+  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(decel_button=1),
+                                      dict(send_button=SendButtonState.increase),
+                                      dict(resume=True)])
+  def test_set_speed_buttons_keep_it_while_engaged(self, button):
+    cc, cs = tja_controller()
+    kw = {**self.KW, "available": True, "cruise_engaged": True, "cruise_enabled": True, "long_active": True}
+    drive(cc, cs, 2 * CADENCE + 5, **kw)
+    assert cc.mads_white_hud_on_bus
+    drive(cc, cs, CADENCE, **kw, **button)
+    assert cc.mads_white_hud_on_bus
+
+  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(send_button=SendButtonState.increase)])
+  def test_set_speed_buttons_withdraw_it_when_not_engaged(self, button):
+    cc, cs = tja_controller()
+    kw = {**self.KW, "available": True, "cruise_engaged": False, "cruise_enabled": False, "long_active": False}
+    drive(cc, cs, 2 * CADENCE + 5, **kw)
+    assert cc.mads_white_hud_on_bus
+    drive(cc, cs, 3, **kw, **button)
+    assert not cc.mads_white_hud_on_bus
+
+  def test_teardown_is_unchanged(self):
+    # race_cruise never applies under the radar teardown: MADS steering, cruise on, openpilot not engaged
+    cc = car_controller(teardown=True)
+    cc.CP_SP.flags |= MazdaFlagsSP.TJA_BUTTON
+    cs = mazda_car_state(cc.CP, cc.CP_SP)
+    assert not cc.radar_race
+    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=True, cruise_available=True, enabled=False,
+                   long_active=False)
+    assert not any(is_white(d) for _, d in hud)
+
+  def test_not_without_the_race(self):
+    cc, cs = tja_controller(alpha_long=False)
+    assert not cc.radar_race
+    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=True)
+    assert not any(is_white(d) for _, d in hud)
 
 
 @pytest.mark.parametrize("cam", ["4103000c00004040", "4104000a00004040", "4104000000004040"])

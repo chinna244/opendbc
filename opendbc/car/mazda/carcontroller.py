@@ -548,11 +548,10 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     can_sends = []
     lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
-    # The white wheel while openpilot steers (MADS) with cruise on, as the teardown's CRZ_CTRL carries it: the live
-    # radar sets it only from a TJA=2 camera frame, which fails closed on any cruise. The panda copies the bit into
-    # the radar's own frame only while lateral is allowed (mazda_shadow_build). A change goes out at once.
-    cruise_on = long_active or CS.out.cruiseState.available
-    lkas_white = self.mads_white_hud_on_bus or (cruise_on and CC_SP.mads.active)
+    # The white wheel: the live radar sets it in its own CRZ_CTRL from our TJA=2 frame (update_white_hud). The panda's
+    # copy carries it only while that frame does, so the radar's frames and the copies agree and the dash does not
+    # flicker (mazda_shadow_build ORs it in only while lateral is allowed). A change goes out at once.
+    lkas_white = self.mads_white_hud_on_bus
     white_changed = lkas_white != self.race_white_requested
     if self.radar_race and (self.frame % CarControllerParams.LEAD_STEP == 0 or white_changed):
       can_sends.append(mazdacan.create_lead_request(self.packer, lead_shown, lkas_white=lkas_white))
