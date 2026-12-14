@@ -1078,8 +1078,10 @@ class TestRevision24:
   """Spec revision 2.4 on: reasons 12 CALL_GAP and 13 STATE_FAULT, and the one (BUILD, CAL_ID) pair DRIVE is allowed with."""
 
   def test_the_one_pair(self):
-    # every car runs the current firmware (owner, 2026-12-11): one pair, on the standard path, with the plan lead
-    assert angle.FIRMWARES == {(0x12, 0x13B7): "cal_target_r9b"}
+    # every car runs the current firmware (owner, 2026-12-11), with v4 bridged until v5 is flashed (owner, 2026-12-14),
+    # each build on its own layout
+    assert angle.FIRMWARES == {(0x12, 0x13B7): "cal_target_r9b", (0x11, 0x13B7): "cal_target_r9b"}
+    assert angle.LAYOUT_BUILDS == {5: 0x12, 4: 0x11}
     assert (angle.BUILD_ID, angle.CAL_ID) == (0x12, 0x13B7)
     assert angle.PLAN_LEAD_FIRMWARES == frozenset(angle.FIRMWARES)
 
@@ -1091,7 +1093,23 @@ class TestRevision24:
     assert {n: int(v, 16) for n, v in re.findall(r"#define (MAZDA_ANGLE_CAL_ID\w*)\s+0x([0-9A-F]{4})U", src)} == \
       {"MAZDA_ANGLE_CAL_ID": angle.CAL_ID}
     assert {n: int(v, 16) for n, v in re.findall(r"#define (MAZDA_ANGLE_BUILD\w*)\s+0x([0-9A-F]{2})U", src)} == \
-      {"MAZDA_ANGLE_BUILD": angle.BUILD_ID}
+      {"MAZDA_ANGLE_BUILD": angle.BUILD_ID, "MAZDA_ANGLE_BUILD_V4": angle.BUILD_V4}
+
+  def test_v4_bridge_on_its_layout(self):
+    # v4 (0x11) steers on layout 4 only; on layout 5 it is refused, and so is v5's build on layout 4
+    fb = AngleFeedback()
+    _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=0x11, layout=4)), (angle.FB_FAST_ADDR, fast(0))])
+    for c in READY_CTRS:
+      _feed(fb, [(angle.FB_FAST_ADDR, fast(c))])
+    assert fb.ready and not fb.permanent_fault and fb.firmware == (0x11, angle.CAL_ID)
+    _feed(fb, [(angle.FB_SLOW_ADDR, slow(3, page=Page.LOOP, layout=4, at_limit=True))])
+    assert not fb.slow["at_limit"]   # layout 4's bit 3 is AUTH_CLIP, not AT_LIMIT
+    for build, layout in ((0x11, 5), (0x12, 4)):
+      fb = AngleFeedback()
+      _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=build, layout=layout)), (angle.FB_FAST_ADDR, fast(0))])
+      for c in READY_CTRS:
+        _feed(fb, [(angle.FB_FAST_ADDR, fast(c))])
+      assert fb.permanent_fault and not fb.ready and fb.firmware is None, (build, layout)
 
   @pytest.mark.parametrize("build", [0x06, 0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x13, 0xFF])
   @pytest.mark.parametrize("cal_id", [angle.CAL_ID, 0xF272, 0x1598])
@@ -1121,7 +1139,7 @@ class TestRevision24:
   def test_v3_is_refused_on_its_build(self):
     # v3 (0x10, revision 2.8) carries v4's calibration block: the CAL_ID matches, the build refuses it, for good, as the
     # EPS to update
-    assert angle.CAL_ID == 0x13B7 and (0x10, angle.CAL_ID) not in angle.FIRMWARES and (0x11, angle.CAL_ID) not in angle.FIRMWARES
+    assert angle.CAL_ID == 0x13B7 and (0x10, angle.CAL_ID) not in angle.FIRMWARES
     fb = AngleFeedback()
     _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=0x10)), (angle.FB_FAST_ADDR, fast(0))])
     for c in (1, 2, 3, 4):

@@ -33,6 +33,7 @@
 #define MAZDA_ANGLE_RELEASE_MAX 100000U  // us
 // Telemetry layout 4: 0x6B3 LAYOUT on every frame, BUILD and CAL_ID on page IDENT (mazda_angle_firmware_known)
 #define MAZDA_ANGLE_LAYOUT       0x5U
+#define MAZDA_ANGLE_LAYOUT_V4    0x4U   // bridge (owner, 2026-12-14): v4's layout, only with build 0x11
 #define MAZDA_ANGLE_PAGE_IDENT   0U
 #define MAZDA_ANGLE_PAGE_LAST    5U      // SPEED; 6-7 do not exist in layout 4
 #define MAZDA_ANGLE_RATE_MAX     25      // 0.1 deg per frame: 250 deg/s at 100 Hz, on top of the vehicle model
@@ -56,6 +57,7 @@
 // or block is refused. One pair: every car runs the current firmware (owner, 2026-12-11), 0x12 (revision 3.0). Its
 // calibration block is 0x10's (revision 2.8), so the build is what refuses 2.8 and 2.9: (0x10 / 0x11, 0x13B7) are not known.
 #define MAZDA_ANGLE_BUILD   0x12U
+#define MAZDA_ANGLE_BUILD_V4 0x11U  // bridge: v4 until v5 is stamped and flashed; remove once every car runs v5
 #define MAZDA_ANGLE_CAL_ID  0x13B7U  // cal_target_r9b, calibration v12
 
 // 0x082 checksum (byte 4) over the 15-bit angle and the counter, matched on every frame of a drive
@@ -79,8 +81,10 @@ static bool mazda_angle_fb_checksum_valid(const CANPacket_t *msg) {
   return ((~sum) & 0xFFU) == (uint32_t)msg->data[7];
 }
 
-static bool mazda_angle_firmware_known(uint8_t build, uint16_t cal_id) {
-  return (build == MAZDA_ANGLE_BUILD) && (cal_id == MAZDA_ANGLE_CAL_ID);
+static bool mazda_angle_firmware_known(uint8_t layout, uint8_t build, uint16_t cal_id) {
+  const bool v5 = (layout == MAZDA_ANGLE_LAYOUT) && (build == MAZDA_ANGLE_BUILD);
+  const bool v4 = (layout == MAZDA_ANGLE_LAYOUT_V4) && (build == MAZDA_ANGLE_BUILD_V4);
+  return (v5 || v4) && (cal_id == MAZDA_ANGLE_CAL_ID);
 }
 
 // The angle EPS's telemetry. Not an rx check: it exists only while the EPS is in angle mode on the
@@ -149,10 +153,10 @@ static void mazda_angle_rx_unchecked(const CANPacket_t *msg) {
       const bool ident = (page == MAZDA_ANGLE_PAGE_IDENT);
       // LAYOUT on every frame, a page layout 4 has, a known (build, calibration) pair on IDENT, and a run that
       // starts on IDENT
-      bool status_ok = (layout == MAZDA_ANGLE_LAYOUT) && (page <= MAZDA_ANGLE_PAGE_LAST);
+      bool status_ok = ((layout == MAZDA_ANGLE_LAYOUT) || (layout == MAZDA_ANGLE_LAYOUT_V4)) && (page <= MAZDA_ANGLE_PAGE_LAST);
       if (ident) {
         const uint16_t cal_id = (uint16_t)GET_BYTES_BE(msg, 5, 2);
-        status_ok = status_ok && mazda_angle_firmware_known(msg->data[4], cal_id);
+        status_ok = status_ok && mazda_angle_firmware_known(layout, msg->data[4], cal_id);
       } else {
         status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART);
       }

@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 732 tests, 3218938 calls
+# 732 tests, 3218955 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -503,8 +503,8 @@ d8e96f90359e3078 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 8023fa59e1aff480 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_first_frames_only_seed
 3e86d7677f870816 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_flags
 bc9c522553bfaf6b opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_gap_frame_breaking_the_rule_is_sticky
-89004bd7398fc5e3 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_listed_pair
-210cbf03a8ed4436 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_lost_frame_at_the_start_of_a_run_lapses
+c56fad0e56353796 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_listed_pair
+43bc1725b8079824 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_lost_frame_at_the_start_of_a_run_lapses
 dde97bb1fbb0a3f6 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_lost_frame_needs_an_established_armed_sequence
 c301d6874e1c8beb opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_meas_freshness
 0fb1c66b5cbaed59 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_no_feedback
@@ -530,7 +530,7 @@ d648b71ccd71975e opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 f2f62da3c7349432 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_unknown_page
 388684dacb3b7c1e opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_wrong_build_on_ident
 07b9ac2a5f5b9476 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_wrong_bus_or_length
-fa19e868280fd1ed opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_wrong_layout
+16fbdfb2985cf61c opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_wrong_layout
 cdf6ada2e45eadc8 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_golden_frames
 4a6da49aaabc9959 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_heartbeat_agreement_disengage_on_brake
 ea79bf6def981a9c opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_heartbeat_agreement_pause_on_brake

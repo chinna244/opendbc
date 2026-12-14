@@ -62,15 +62,19 @@ FB_SLOW_ADDR = 0x6B3
 # openpilot; CAL_UNKNOWN: the EPS's calibration, flash it). The earlier firmwares (0x0A, 0x0C, 0x0D, 0x10) are no longer driven;
 # eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda_angle.h, in
 # the same change. The calibration block is unchanged from 0x10 (v3, revision 2.8), so CAL_ID alone does not tell v3,
-# v4 and v5 apart: the build is checked with it, and (0x10, CAL_ID) and (0x11, CAL_ID) are refused.
+# v4 and v5 apart: the build is checked with it, and (0x10, CAL_ID) is refused.
+# Bridge (owner, 2026-12-14): v4 (0x11) is accepted too until v5 is proof-stamped and flashed, each build only with
+# its own telemetry layout (LAYOUT_BUILDS). Remove the 0x11 entries once every car runs v5.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
 # tolerance: otherwise REASON 6 ANGLE_INVALID, not latched, tried again every tick (ENGAGE_ACCEPT_S).
 BUILD_ID = 0x12           # v5, revision 3.0
 CAL_ID = 0x13B7           # cal_target_r9b as calibration v12, the spec27 serialiser's
-FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9b"}
+BUILD_V4 = 0x11          # v4, revision 2.9: the bridge pair
+FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9b", (BUILD_V4, CAL_ID): "cal_target_r9b"}
 LAYOUT_VERSION = 5        # telemetry layout, every 0x6B3 byte 0 [7:4] (5: byte 1 bit 3 AT_LIMIT)
+LAYOUT_BUILDS = {4: BUILD_V4, LAYOUT_VERSION: BUILD_ID}   # the layout each accepted build speaks (bridge: v4 on 4)
 LAYOUTS_NAMING_BUILD = (4, LAYOUT_VERSION)   # IDENT pages whose BUILD names an older or newer EPS for the alert
 CTR_RESTART = 0           # both counters: the first frame of a run, never inside one
 
@@ -377,7 +381,7 @@ def decode_slow(dat: bytes | bytearray) -> dict:
   (PAGE_CYCLE)."""
   page = dat[1] >> 5
   d = {"layout": dat[0] >> 4, "counter": dat[0] & 0xF, "page": page,
-       "tgt_clamp": bool(dat[1] & 0x10), "at_limit": bool(dat[1] & 0x8), "stock_clip": bool(dat[1] & 0x4),
+       "tgt_clamp": bool(dat[1] & 0x10), "at_limit": (dat[0] >> 4) == LAYOUT_VERSION and bool(dat[1] & 0x8), "stock_clip": bool(dat[1] & 0x4),
        "rl_active": bool(dat[1] & 0x2), "d_sat": bool(dat[1] & 0x1), "slot": int.from_bytes(dat[2:4], "big", signed=True)}
   if page == Page.IDENT:
     d.update(build=dat[4], cal_id=int.from_bytes(dat[5:7], "big"))
@@ -399,10 +403,10 @@ def decode_slow(dat: bytes | bytearray) -> dict:
 def slow_frame_ok(slow: dict) -> bool:
   """A 0x6B3 this code speaks (mazda_angle.h mazda_angle_rx_unchecked): LAYOUT 4 on every frame, a page layout 4
   has, BUILD_ID on IDENT pages, and a run (counter 0) that starts on IDENT. Anything else is sticky."""
-  if slow["layout"] != LAYOUT_VERSION or slow["page"] > max(Page):
+  if slow["layout"] not in LAYOUT_BUILDS or slow["page"] > max(Page):
     return False
   if slow["page"] == Page.IDENT:
-    return slow["build"] == BUILD_ID
+    return slow["build"] == LAYOUT_BUILDS[slow["layout"]]
   return slow["counter"] != CTR_RESTART
 
 

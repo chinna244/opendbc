@@ -765,10 +765,15 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
   def test_gate_listed_pair(self):
     # the IDENT page's (BUILD, CAL_ID) must be the one listed pair (angle.BUILD_ID / CAL_ID, mazda_angle.h MAZDA_ANGLE_BUILD /
     # MAZDA_ANGLE_CAL_ID)
-    self.assertEqual(set(angle.FIRMWARES), {(angle.BUILD_ID, angle.CAL_ID)})
+    self.assertEqual(set(angle.FIRMWARES), {(angle.BUILD_ID, angle.CAL_ID), (angle.BUILD_V4, angle.CAL_ID)})
     payload = [angle.BUILD_ID, *CAL_ID.to_bytes(2, "big")]
     self.assertTrue(self._gate_case(lambda: (self._slow(payload=payload), [self._fast() for _ in range(3)])))
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._slow(payload=payload), self._fast())))
+    # the v4 bridge (owner, 2026-12-14): build 0x11 on layout 4 only, and v5's build only on layout 5
+    v4 = [angle.BUILD_V4, *CAL_ID.to_bytes(2, "big")]
+    self.assertTrue(self._gate_case(lambda: (self._slow(layout=4, payload=v4), [self._fast() for _ in range(3)])))
+    self.assertFalse(self._gate_case(lambda: (self._slow(layout=5, payload=v4), [self._fast() for _ in range(3)])))
+    self.assertFalse(self._gate_case(lambda: (self._slow(layout=4, payload=payload), [self._fast() for _ in range(3)])))
 
   def test_gate_old_and_cross_pairs(self):
     # build and calibration are one check: every pair an earlier firmware had, the listed calibration on any other build
@@ -872,7 +877,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self.assertTrue(self._gate_case(lambda p=page: (self._arm(), self._slow(page=p, payload=[0x01, 0xFF, 0x80]), self._fast())), page)
 
   def test_gate_wrong_layout(self):
-    for layout in (0, 1, 2, 3, 4, 6, 15):  # 3: revision 2.2, 4: revision 2.3-2.9
+    for layout in (0, 1, 2, 3, 6, 15):  # 3: revision 2.2 (4: the v4 bridge, test_gate_listed_pair)
       for page in (angle.Page.IDENT, angle.Page.LOOP):
         def wrong(layout=layout, page=page):
           self._arm()

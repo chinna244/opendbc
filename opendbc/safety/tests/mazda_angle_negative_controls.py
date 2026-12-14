@@ -108,8 +108,8 @@ MUTANTS = [
   ("build_ignored_on_ident", M, PAIR, "return ((build == MAZDA_ANGLE_BUILD) || true) && (cal_id == MAZDA_ANGLE_CAL_ID);"),
   ("cal_ignored", M, PAIR, "return (build == MAZDA_ANGLE_BUILD) && ((cal_id == MAZDA_ANGLE_CAL_ID) || true);"),
   ("pair_either", M, PAIR, "return (build == MAZDA_ANGLE_BUILD) || (cal_id == MAZDA_ANGLE_CAL_ID);"),
-  ("firmware_ignored", M, "status_ok = status_ok && mazda_angle_firmware_known(msg->data[4], cal_id);",
-   "status_ok = status_ok && (mazda_angle_firmware_known(msg->data[4], cal_id) || true);"),
+  ("firmware_ignored", M, "status_ok = status_ok && mazda_angle_firmware_known(layout, msg->data[4], cal_id);",
+   "status_ok = status_ok && (mazda_angle_firmware_known(layout, msg->data[4], cal_id) || true);"),
   ("build_older_accepted", M, PAIR, "return (build <= MAZDA_ANGLE_BUILD) && (build >= 0x0AU) && (cal_id == MAZDA_ANGLE_CAL_ID);"),
   ("build_newer_accepted", M, PAIR, "return (build >= MAZDA_ANGLE_BUILD) && (cal_id == MAZDA_ANGLE_CAL_ID);"),
   ("old_pair_back", M, PAIR, "return ((build == MAZDA_ANGLE_BUILD) && (cal_id == MAZDA_ANGLE_CAL_ID)) || " +
@@ -123,7 +123,7 @@ MUTANTS = [
   ("build_one_off", M, "#define MAZDA_ANGLE_BUILD   0x12U", "#define MAZDA_ANGLE_BUILD   0x11U"),
   ("build_v3_accepted", M, PAIR, "return ((build == MAZDA_ANGLE_BUILD) || (build == 0x10U)) && (cal_id == MAZDA_ANGLE_CAL_ID);"),
   ("build_checked_on_every_page", M, "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART);",
-   "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART) && mazda_angle_firmware_known(msg->data[4], " +
+   "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART) && mazda_angle_firmware_known(layout, msg->data[4], " +
    "(uint16_t)GET_BYTES_BE(msg, 5, 2));"),
   ("run_may_start_on_any_page", M, "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART);",
    "status_ok = status_ok && ((counter != MAZDA_ANGLE_CTR_RESTART) || true);"),
