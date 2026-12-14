@@ -416,10 +416,12 @@ GAS_PRESSED_HOLD = 16
 # PCMs the race has been driven on, each with 99.8 % or more of the PCM's echoes ours (outside gas
 # overrides, where we send none) and no freeze: PW8G-188K2- without the hold, PX2G-188K2-H,
 # PX2D-188K2-H (78 min, route 1542a9aa677a0bcb/000001b6) and PXFG-188K2-C (route
-# 7c735af5fce56485/0000025d) with it; PW67-188K2-E with it by a user's report, no route yet. PX2G-188K2-F froze
-# without the hold and is undriven with it.
+# 7c735af5fce56485/0000025d) and PX2H-188K2-H (route 4eaa96ecd3da95e2/000002f3, segment 16: 100 %) with it;
+# PW67-188K2-E with it by a user's report, no route yet. PX2G-188K2-F froze without the hold; with it, route
+# 21d103861daeed11/0000017f (45 s of race, 98.7 % ours) held a stale echo for 0.26 s braking at 4 m/s, which
+# tripped the race monitor, so it is not verified.
 DENSO_PCM_PREFIXES = (b'PW8G-',)
-# The PCM classes the race is verified on: PW8G, PW67, PXFG and the PX2 letter series (PX2G, PX2D, ...; not the
+# The PCM classes the race is verified on: PW8G, PW67, PXFG and the PX2 letter series (PX2G, PX2D, PX2H, ...; not the
 # CX-9's PX23 / PX24). The race is offered on any read engine part (long_mode.race_offered), unverified outside these.
 RACE_PCM_PREFIXES = (b'PW8G-', b'PW67-', b'PXFG-')
 # Engine parts the race is known not to work on (the PCM takes the radar's command or freezes): not offered there.
