@@ -82,12 +82,12 @@ class Gen:
     r = self.r
     d = [r.randrange(256) for _ in range(8)]
     page = 0 if r.random() < 0.4 else r.randrange(8)
-    d[0] = (4 << 4) | (0 if (page == 0 and r.random() < 0.5) else (self.nxt(0x6b3, 15) + 1))
+    d[0] = (5 << 4) | (0 if (page == 0 and r.random() < 0.5) else (self.nxt(0x6b3, 15) + 1))
     if r.random() < 0.05:
       d[0] = r.randrange(256)
     d[1] = (page << 5) | (d[1] & 0x1F)
     if page == 0 and r.random() < 0.9:
-      d[4], d[5], d[6] = 0x11, 0x13, 0xB7
+      d[4], d[5], d[6] = 0x12, 0x13, 0xB7
     d[7] = addr_cks(0x6B3, d)
     return d
 
