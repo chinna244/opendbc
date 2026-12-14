@@ -76,7 +76,40 @@ def test_stale_or_missing_camera_frame_sends_byte3_zero():
 
 
 def test_white_wheel_keeps_its_tja2_and_carries_byte3():
-  cc, cs = setup(tja=True)
+  # radar teardown (not the race): the dash sees only our frames, the camera's nibble rides along
+  cc = car_controller(alpha_long=True, teardown=True)
+  cc.CP_SP.flags |= MazdaFlagsSP.TJA_BUTTON
+  assert not cc.radar_race
+  cs = mazda_car_state(cc.CP, cc.CP_SP)
   frames = hud(cc, cs, mads_active=True, cam_laneinfo_raw=with_b3(BASE, 0x0A), cam_laneinfo_live=True,
                available=False, mrcc_armed_raw=False)
   assert bytes.fromhex("4201000a20001040") in frames, [f.hex() for f in frames]
+
+
+def test_race_white_wheel_never_carries_the_camera_nibble():
+  # route 0000002d: the radar mirrored our 0x0C beside TJA=2 into its dash frame and the wheel drew orange
+  for b3 in (0x0A, 0x0C, 0x03, 0x0F):
+    cc, cs = setup(tja=True)
+    assert cc.radar_race
+    frames = hud(cc, cs, mads_active=True, cam_laneinfo_raw=with_b3(BASE, b3), cam_laneinfo_live=True,
+                 available=False, mrcc_armed_raw=False)
+    white = [f for f in frames if f[4] & 0x20]
+    assert white and all(f == bytes.fromhex("4201000020001040") for f in white), (hex(b3), [f.hex() for f in frames])
+
+
+def test_race_non_white_frame_still_carries_the_camera_nibble():
+  cc, cs = setup()
+  assert cc.radar_race
+  frames = hud(cc, cs, lat_active=True, enabled=True, cam_laneinfo_raw=with_b3(BASE, 0x0C), cam_laneinfo_live=True)
+  assert frames and all(not f[4] & 0x20 and f[3] == 0x0C for f in frames)
+
+
+def test_race_white_wheel_with_cruise_engaged_drops_the_camera_0x0c():
+  # the route 0000002d case: openpilot steering, race cruise engaged, set above 40 mph, camera byte 3 = 0x0C
+  cc, cs = setup(tja=True)
+  assert cc.radar_race
+  frames = hud(cc, cs, mads_active=True, lat_active=True, enabled=True, mrcc_armed_raw=True, available=True,
+               cruise_engaged=True, cruise_enabled=True, long_active=True,
+               cam_laneinfo_raw=with_b3(BASE, 0x0C), cam_laneinfo_live=True)
+  white = [f for f in frames if f[4] & 0x20]
+  assert white and all(f[3] & 0x0F == 0 for f in white), [f.hex() for f in frames]

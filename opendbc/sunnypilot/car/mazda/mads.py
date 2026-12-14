@@ -386,6 +386,11 @@ class MadsCarController:
     payload = white_hud_allowlist_base(fsc_raw) if white else alert[1]
     self.mads_white_hud_on_bus = white
     dat = apply_mads_white_hud(fsc_raw, payload, white)
+    # Under the race the radar mirrors this frame's byte-3 low nibble into its own CRZ_CTRL, which reaches the dash:
+    # the camera's 0x0C (cruise set above 40 mph) beside TJA=2 drew the wheel orange (route 0000002d, 2026-12-14).
+    # The white wheel keeps the allowlisted base's zero nibble, what the dash got on old develop.
+    if white and self.radar_race:
+      return alert[0], dat, alert[2]
     return alert[0], with_camera_lane_keep(dat, fsc_raw if CS.cam_laneinfo_live else None), alert[2]
 
 
