@@ -183,7 +183,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.angle_inhibit_origin_speed: float | None = None  # vEgoRaw where the stock inhibit (0x241 block / STOCK_INHIBIT) began
     self.angle_inhibit_frames = 0    # frames since it began, or since the last steeringPressed in it
     self.angle_inhibit_road_frames = 0  # frames in a row of it at the alert speed or above, not pressed
-    self.angle_auth_clipped = False   # the EPS's authority table has limited the steering for about 0.5 s (AUTH_CLIP)
+    self.angle_at_limit = False   # the EPS has been at its torque limit for about 0.3 s (AT_LIMIT, layout 5)
     # The angle path's steerFaultTemporary and its class, for openpilot's alert choice (rev 2.5 item 6): the feedback's
     # cause while the angle path raises the fault (Cause.NONE when it raises none), and whether that fault may be shown
     # silently. Only the self-clearing causes (angle.SELF_CLEARING_CAUSES), with no other source of steerFaultTemporary
@@ -440,7 +440,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       # measurement and the sender's STANDBY target
       self.sas_deg = ret.steeringAngleDeg
       self.angle_fb.update(speed_kph=self.eps_speed * CV.MS_TO_KPH)
-      self.angle_auth_clipped = self.angle_fb.auth_clipped
+      self.angle_at_limit = self.angle_fb.at_limit
+      self.angle_fb.offset_check(self.sas_deg)
 
     if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS:
       # LKAS is enabled at 52kph going up and disabled at 45kph going down

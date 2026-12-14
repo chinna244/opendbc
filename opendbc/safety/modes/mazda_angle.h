@@ -32,7 +32,7 @@
 // EPS: it steers nothing and ends the angle loop at once. DRIVE stays refused, and 0x440 stays the camera's.
 #define MAZDA_ANGLE_RELEASE_MAX 100000U  // us
 // Telemetry layout 4: 0x6B3 LAYOUT on every frame, BUILD and CAL_ID on page IDENT (mazda_angle_firmware_known)
-#define MAZDA_ANGLE_LAYOUT       0x4U
+#define MAZDA_ANGLE_LAYOUT       0x5U
 #define MAZDA_ANGLE_PAGE_IDENT   0U
 #define MAZDA_ANGLE_PAGE_LAST    5U      // SPEED; 6-7 do not exist in layout 4
 #define MAZDA_ANGLE_RATE_MAX     25      // 0.1 deg per frame: 250 deg/s at 100 Hz, on top of the vehicle model
@@ -53,9 +53,9 @@
 
 // The EPS firmware DRIVE is allowed with, as the (BUILD, CAL_ID) pair from the IDENT page (car/mazda/angle.py BUILD_ID /
 // CAL_ID, checked by test). CAL_ID is the calibration block's CRC, so the pair pins the code and the tune; any other build
-// or block is refused. One pair: every car runs the current firmware (owner, 2026-12-11), 0x11 (revision 2.9). Its
-// calibration block is 0x10's (revision 2.8), so the build is what refuses 2.8: (0x10, 0x13B7) is not known.
-#define MAZDA_ANGLE_BUILD   0x11U
+// or block is refused. One pair: every car runs the current firmware (owner, 2026-12-11), 0x12 (revision 3.0). Its
+// calibration block is 0x10's (revision 2.8), so the build is what refuses 2.8 and 2.9: (0x10 / 0x11, 0x13B7) are not known.
+#define MAZDA_ANGLE_BUILD   0x12U
 #define MAZDA_ANGLE_CAL_ID  0x13B7U  // cal_target_r9b, calibration v12
 
 // 0x082 checksum (byte 4) over the 15-bit angle and the counter, matched on every frame of a drive

@@ -120,7 +120,7 @@ MUTANTS = [
   ("cal_low_byte_read", M, "const uint16_t cal_id = (uint16_t)GET_BYTES_BE(msg, 5, 2);",
    "const uint16_t cal_id = (uint16_t)GET_BYTES_BE(msg, 4, 2);"),
   ("cal_one_bit_off", M, "#define MAZDA_ANGLE_CAL_ID  0x13B7U", "#define MAZDA_ANGLE_CAL_ID  0x13B6U"),
-  ("build_one_off", M, "#define MAZDA_ANGLE_BUILD   0x11U", "#define MAZDA_ANGLE_BUILD   0x10U"),
+  ("build_one_off", M, "#define MAZDA_ANGLE_BUILD   0x12U", "#define MAZDA_ANGLE_BUILD   0x11U"),
   ("build_v3_accepted", M, PAIR, "return ((build == MAZDA_ANGLE_BUILD) || (build == 0x10U)) && (cal_id == MAZDA_ANGLE_CAL_ID);"),
   ("build_checked_on_every_page", M, "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART);",
    "status_ok = status_ok && (counter != MAZDA_ANGLE_CTR_RESTART) && mazda_angle_firmware_known(msg->data[4], " +
