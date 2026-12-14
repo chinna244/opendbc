@@ -12,13 +12,12 @@ param bit and its own file, so you can review one at a time.
 |---|---|---|---|
 | none | `modes/mazda.h` | the stock mode, with the changes below | yes |
 | `EPS_HW` (2) | `modes/mazda.h` | a larger torque envelope, measured on the 2022 EPS | yes, every Mazda |
-| `RADAR_RACE` (8) | `modes/mazda_race.h`, panda `race*.h` | longitudinal with the stock radar left on | yes, alpha |
-| `PCM_HOLD` (16) | panda `race_bus_hold.h` | a bus hold the Mitsubishi PCM needs | yes, with the race |
+| `RADAR_RACE` (8) | `modes/mazda_race.h`, panda `race*.h` | longitudinal with the stock radar left on, with its bus hold | yes, alpha |
 | `LONG` (1) | `modes/mazda_teardown.h` | longitudinal with the radar switched off over UDS | yes, alpha |
 | `ANGLE` (64) | `modes/mazda_angle.h` | angle steering on a modified EPS firmware | yes, opt-in |
 
-`LONG` and `RADAR_RACE` exclude each other: with both set, neither runs. `ANGLE` combines with either. Bit 32 was a
-bench calibration mode and is ignored now. `mazda_common.h` holds what the files share.
+`LONG` and `RADAR_RACE` exclude each other: with both set, neither runs. `ANGLE` combines with either. Bit 16
+selected the race's bus hold, which now runs on every PCM, and bit 32 was a bench calibration mode: both are ignored. `mazda_common.h` holds what the files share.
 
 Tests are in `opendbc/safety/tests/test_mazda.py` (classes named below) and `test_mazda_angle.py`; the panda driver's
 are in panda's `tests/test_race.py`.
@@ -72,9 +71,11 @@ and the radar's latest frame. Tests are in `TestMazdaRadarRaceSafety`.
 | The radar's CRZ_INFO is an rx check (counter and checksum). | `test_radar_crz_info_is_checked` |
 
 The panda (`race.h`, `race_timing.h`, `race_hw.h`) sends the race frame from a dedicated FDCAN TX buffer as soon as it
-receives the radar's frame; on the car, ours ends about 0.43 ms after the radar's. With `PCM_HOLD` it also handles the
-Mitsubishi PCM, which reads its buffer on its own 20 ms clock: when that read could land between the radar's frame and
-ours, the panda holds the bus with extended-ID frames until the PCM's own burst starts (`race_bus_hold.h`).
+receives the radar's frame; on the car, ours ends about 0.43 ms after the radar's. It also handles the Mitsubishi PCM,
+which reads its buffer on its own 20 ms clock: when that read could land between the radar's frame and ours, the panda
+holds the bus with extended-ID frames until the PCM's own burst starts (`race_bus_hold.h`). The hold runs on every PCM:
+a Denso checks every frame and does not need it, but sends the same 50 Hz burst, and a hold only moves the radar's frame,
+ours right behind it, past the burst.
 
 The dash lead (`mazda_shadow_build`, 0x21C) copies the radar's CRZ_CTRL with openpilot's lead put in. It does that only
 while controls are allowed and the radar shows cruise active. Every other bit, the radar's warnings included, is the

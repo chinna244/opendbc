@@ -191,28 +191,21 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
 // accepted by no ECU on this bus (none sends or filters one).
 #define MAZDA_RACE_HOLD_ADDR (0x21aUL << 18)
 
-// hold_gap_us: our frame ends 430 us after the radar's, and one more frame can get between them
-#define MAZDA_RACE_SLOT_CFG(hold) { \
-  .addr = MAZDA_CRZ_INFO, .bus = MAZDA_MAIN, .delay_us = 0U, .max_age_us = MAZDA_RACE_FRESH_US, \
-  .period_us = (hold) ? MAZDA_RACE_PERIOD_US : 0U, .beacon_addr = MAZDA_PCM_BEACON, \
-  .hold_addr = MAZDA_RACE_HOLD_ADDR, .hold_gap_us = 800U, .hold_after_us = 400U, .hold_lead_us = 200U, \
-}
-
 static const RaceSlot *mazda_race_slot(void) {
   // Send right after the radar's frame (delay 0). Denso PCMs (PW8G) check every frame and drop
   // the radar's next one as a repeat, so any delay up to ~12 ms wins. The Mitsubishi PX2G copies
   // each frame into one buffer in its CAN interrupt and reads it once per cycle, so the radar's frame
-  // wins a read that lands between it and ours; on it the panda holds the bus (above).
+  // wins a read that lands between it and ours; the panda holds the bus over that read (above).
+  // Every PCM gets the hold: a Denso sends 0xFD at 50 Hz too, and a hold only moves the radar's
+  // frame, ours right behind it, past 0xFD, which costs it bus time and nothing else.
+  // hold_gap_us: our frame ends 430 us after the radar's, and one more frame can get between them.
   // Past MAZDA_RACE_FRESH_US openpilot's request only hands back (mazda_race_build).
-  static const RaceSlot MAZDA_RACE_SLOTS[2] = {
-    MAZDA_RACE_SLOT_CFG(false),
-    MAZDA_RACE_SLOT_CFG(true),
+  static const RaceSlot MAZDA_RACE_SLOT = {
+    .addr = MAZDA_CRZ_INFO, .bus = MAZDA_MAIN, .delay_us = 0U, .max_age_us = MAZDA_RACE_FRESH_US,
+    .period_us = MAZDA_RACE_PERIOD_US, .beacon_addr = MAZDA_PCM_BEACON,
+    .hold_addr = MAZDA_RACE_HOLD_ADDR, .hold_gap_us = 800U, .hold_after_us = 400U, .hold_lead_us = 200U,
   };
-  const RaceSlot *slot = NULL;
-  if (safety_setup.mazda_radar_race) {
-    slot = &MAZDA_RACE_SLOTS[safety_setup.mazda_pcm_hold ? 1U : 0U];
-  }
-  return slot;
+  return safety_setup.mazda_radar_race ? &MAZDA_RACE_SLOT : NULL;
 }
 
 // The cluster draws the lead car from the radar's CRZ_CTRL, which under the race is the radar's own target (a stopped car

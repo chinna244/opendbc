@@ -285,11 +285,7 @@ class MazdaSafetyFlags(IntFlag):
   EPS_HW = 2
   # Longitudinal by racing the live radar's CRZ_INFO (mazda_race.h, mazda_race_build).
   RADAR_RACE = 8
-  # The race holds the bus over a PCM read that would land between the radar's frame and ours. The
-  # Mitsubishi PCM (PX2G-*) reads CRZ_INFO on its own 20 ms schedule and needs it; Denso PCMs check
-  # every frame and do not, and the hold costs them only bus time (interface.py sets it unless the
-  # PCM is a known Denso part).
-  PCM_HOLD = 16
+  # 16 selected the race's bus hold (PCM_HOLD) until the race held on every PCM; the panda ignores it.
   # 32 was the bench race calibration (removed); the panda ignores it.
   # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
   # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
@@ -410,17 +406,14 @@ GAS_PRESSED_HOLD = 16
 # The 2016.5-era radar an EPS-swapped older body can keep: no tracks on bus 0, one static frame
 # (docs/zoompilot/mazda-longitudinal.md). Stored unpadded and matched with nulls stripped.
 
-# Engine (PCM) parts known to be Denso, which check every CRZ_INFO as it arrives: the race needs no
-# bus hold on them (MazdaSafetyFlags.PCM_HOLD). Only PW8G is confirmed (its plaintext image); every
-# other part gets the hold, which costs a Denso only bus time.
+# The race holds the bus on every PCM, Denso or Mitsubishi (why: mazda_race.h, mazda_race_slot).
 # PCMs the race has been driven on, each with 99.8 % or more of the PCM's echoes ours (outside gas
-# overrides, where we send none) and no freeze: PW8G-188K2- without the hold, PX2G-188K2-H,
+# overrides, where we send none) and no freeze: PW8G-188K2- (before the hold was on every PCM), PX2G-188K2-H,
 # PX2D-188K2-H (78 min, route 1542a9aa677a0bcb/000001b6) and PXFG-188K2-C (route
 # 7c735af5fce56485/0000025d) and PX2H-188K2-H (route 4eaa96ecd3da95e2/000002f3, segment 16: 100 %) with it;
 # PW67-188K2-E with it by a user's report, no route yet. PX2G-188K2-F froze without the hold; with it, route
 # 21d103861daeed11/0000017f (45 s of race, 98.7 % ours) held a stale echo for 0.26 s braking at 4 m/s, which
 # tripped the race monitor, so it is not verified.
-DENSO_PCM_PREFIXES = (b'PW8G-',)
 # The PCM classes the race is verified on: PW8G, PW67, PXFG and the PX2 letter series (PX2G, PX2D, PX2H, ...; not the
 # CX-9's PX23 / PX24). The race is offered on any read engine part (long_mode.race_offered), unverified outside these.
 RACE_PCM_PREFIXES = (b'PW8G-', b'PW67-', b'PXFG-')
@@ -438,13 +431,6 @@ def race_pcm(engine_fw: list[bytes]) -> bool:
 def race_denied(engine_fw: list[bytes]) -> bool:
   """Any engine part is one the race is known not to work on (RACE_DENIED_PCM_PREFIXES)."""
   return any(fw.startswith(RACE_DENIED_PCM_PREFIXES) for fw in engine_fw) if RACE_DENIED_PCM_PREFIXES else False
-
-
-def race_safety_param(engine_fw: list[bytes]) -> int:
-  """The race's safety bits: hold the bus over the PCM's reads unless it is a Denso part, which checks every
-  frame. An unknown or unread PCM gets the hold, which costs a Denso only bus time."""
-  hold = not engine_fw or not all(fw.startswith(DENSO_PCM_PREFIXES) for fw in engine_fw)
-  return MazdaSafetyFlags.RADAR_RACE.value | (MazdaSafetyFlags.PCM_HOLD.value if hold else 0)
 
 
 def radar_teardown(CP) -> bool:

@@ -45,7 +45,7 @@ Tests:
 
 The modified image reports F188 `KSD5+3210X+C+00` (stock `KSD5-3210X-C-00`). The interface then:
 
-- `KSD5+3210X+C+00` on `MAZDA_CX5_2022`: `ANGLE_EPS`, `steerControlType = angle`, safety param `EPS_HW | ANGLE` (plus `RADAR_RACE`, and `PCM_HOLD` off a Denso PCM, with alpha long). It also keeps `STEER_TO_ZERO_EPS`.
+- `KSD5+3210X+C+00` on `MAZDA_CX5_2022`: `ANGLE_EPS`, `steerControlType = angle`, safety param `EPS_HW | ANGLE` (plus `RADAR_RACE` with alpha long). It also keeps `STEER_TO_ZERO_EPS`.
 - any other EPS version with a `+` in it, or the angle image in any other body: `dashcamOnly`. The panda row is the CX-5 2022's vehicle model, and an unknown modified image's torque behaviour is unknown.
 - every stock EPS: unchanged.
 
@@ -159,7 +159,7 @@ On any refusal the panda's last angle is reset to the wheel, while the EPS keeps
 
 0x6B2 / 0x6B3 are read through the new `rx_unchecked` hook, which sees only messages that are not rx checks. They are not rx checks: their absence never sets `rx_checks_invalid` or exits controls, it only keeps DRIVE out. 0x082 is an rx check in the angle configs only (67 Hz, checksum checked in the hook, a bad one is ignored).
 
-Torque configs (param 0, `EPS_HW`, `EPS_HW | RADAR_RACE`, with or without `PCM_HOLD`): one rule added, any 0x243 with P+8 bits 10:0 non-zero is refused. openpilot's torque frames have those bits at 0 (the camera's `BIT_1` is bit 11), so every torque decision is unchanged; `test_mazda_angle_torque_unchanged.py` pins this, and every existing Mazda test passes unmodified.
+Torque configs (param 0, `EPS_HW`, `EPS_HW | RADAR_RACE`, with or without the retired hold bit 16): one rule added, any 0x243 with P+8 bits 10:0 non-zero is refused. openpilot's torque frames have those bits at 0 (the camera's `BIT_1` is bit 11), so every torque decision is unchanged; `test_mazda_angle_torque_unchanged.py` pins this, and every existing Mazda test passes unmodified.
 
 ## The no-DRIVE fault and controlsd
 

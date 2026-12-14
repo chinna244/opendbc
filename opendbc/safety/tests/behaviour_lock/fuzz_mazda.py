@@ -11,8 +11,10 @@ import pytest
 from opendbc.car.structs import CarParams
 from opendbc.car.mazda.values import MazdaSafetyFlags
 from opendbc.safety.tests.libsafety import libsafety_py
+from opendbc.safety.tests.test_mazda import RETIRED_PCM_HOLD
 
-FLAGS = [MazdaSafetyFlags.LONG, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.RADAR_RACE, MazdaSafetyFlags.PCM_HOLD,
+# with the retired PCM_HOLD bit, which must change nothing
+FLAGS = [MazdaSafetyFlags.LONG, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.RADAR_RACE, RETIRED_PCM_HOLD,
          MazdaSafetyFlags.ANGLE]
 STEPS = 1500
 

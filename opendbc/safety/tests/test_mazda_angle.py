@@ -40,8 +40,7 @@ SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR", os.path.join(os.path.dirna
                                                                    "../../../../zoompilot-research/eps_angle/spec25")))
 
 ANGLE = MazdaSafetyFlags.ANGLE
-TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE,
-                 MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
+TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, tm.RACE, tm.RACE | tm.RETIRED_PCM_HOLD)
 DT_US = 10000  # 100 Hz
 RATE_MAX = 25  # 0.1 deg per frame, mazda_angle.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
 CAL_ID = angle.CAL_ID  # the listed pair's (mazda_angle.h MAZDA_ANGLE_CAL_ID)
@@ -1190,7 +1189,7 @@ class TestMazdaAngleSafety(MazdaAngleBase):
 class TestMazdaAngleLongSafety(unittest.TestCase):
   """Alpha long (the radar race) on the angle EPS: the race rx checks plus 0x082 and 0x215, the race slot, and the
   same angle rules (TestMazdaRadarRaceSafety in test_mazda.py covers the race itself, which the angle bit does not touch)."""
-  PARAM = MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD | ANGLE
+  PARAM = tm.RACE | ANGLE
 
   def setUp(self):
     self.safety = libsafety_py.libsafety

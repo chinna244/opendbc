@@ -415,17 +415,6 @@ class TestLongModeToggle:
     apply_long_mode(CP, {})
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
 
-  @pytest.mark.parametrize("pcm, hold", [
-    (b'PW8G-188K2-A\x00\x00', False),
-    (b'PX2G-188K2-H\x00\x00', True),
-    (b'PXFG-188K2-C\x00\x00', True),
-    (b'PW67-188K2-E\x00\x00', True),
-  ])
-  def test_race_holds_the_bus_unless_denso(self, pcm, hold):
-    CP = car_params(alpha_long=True, car_fw=[pcm_fw(pcm)])
-    assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.RADAR_RACE
-    assert bool(CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.PCM_HOLD) == hold
-
   def test_race_when_chosen(self):
     CP = car_params(alpha_long=True)
     apply_long_mode(CP, {RADAR_MODE_PARAM: RADAR_MODE_RACE})
@@ -459,10 +448,10 @@ class TestLongModeToggle:
     CP = structs.CarParams(brand="mazda", alphaLongitudinalAvailable=False, carFw=[pcm_fw()])
     assert not race_offered(CP)
 
-  def test_an_unverified_pcm_races_with_the_hold(self):
+  def test_an_unverified_pcm_races(self):
     CP = car_params(alpha_long=True, car_fw=[pcm_fw(b'PYFB-188K2-A\x00\x00')])
     param = CP.safetyConfigs[0].safetyParam
-    assert param & MazdaSafetyFlags.RADAR_RACE and param & MazdaSafetyFlags.PCM_HOLD and not param & MazdaSafetyFlags.LONG
+    assert param & MazdaSafetyFlags.RADAR_RACE and not param & MazdaSafetyFlags.LONG
     assert not CP.flags & MazdaFlags.RADAR_TEARDOWN
 
   def test_a_denied_pcm_runs_the_teardown_whatever_the_param(self, monkeypatch):
@@ -483,7 +472,7 @@ class TestLongModeToggle:
     CP = car_params(alpha_long=True, teardown=True)
     param = CP.safetyConfigs[0].safetyParam
     assert param & MazdaSafetyFlags.LONG
-    assert not param & (MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
+    assert not param & MazdaSafetyFlags.RADAR_RACE
     assert param & MazdaSafetyFlags.EPS_HW
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
     # the radar is silenced: no tracks

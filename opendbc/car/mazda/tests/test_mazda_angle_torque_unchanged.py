@@ -7,7 +7,7 @@ See the LICENSE.md file in the root directory for more details.
 The stock-EPS torque path is untouched by the EPS angle mode (M1).
 
 A fixed sweep of torque frames, built by the real mazdacan.create_steering_control, goes through
-the panda's safety model in every torque configuration (no param, EPS_HW, EPS_HW + RADAR_RACE, with and without PCM_HOLD), with
+the panda's safety model in every torque configuration (no param, EPS_HW, EPS_HW + RADAR_RACE, with and without the retired hold bit 16), with
 driver torque, engagement, timer and the angle mode's own inputs (ENGINE_DATA speed, 0x082, 0x6B2
 and 0x6B3 frames) interleaved, then a walk over the whole request range at a rate every envelope allows,
 so that any change of max_torque between 0 and 2047 moves a decision (the random part alone never sent a
@@ -30,13 +30,14 @@ from opendbc.car.mazda import mazdacan
 from opendbc.car.mazda.values import CAR, MazdaFlags, MazdaSafetyFlags
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
+from opendbc.safety.tests.test_mazda import RETIRED_PCM_HOLD
 
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mazda_angle_torque_unchanged.json")
 
 # the torque configurations a stock EPS runs: upstream's, every gen1 EPS, and alpha long (the radar race,
-# without and with the PCM hold)
+# without and with the retired PCM_HOLD bit an older car side may still send)
 TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE,
-                 MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
+                 MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | RETIRED_PCM_HOLD)
 # the range walk: 10 counts a frame
 WALK_STEP = 10
 

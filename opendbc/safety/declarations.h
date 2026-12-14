@@ -508,7 +508,6 @@ typedef struct {
   // zoompilot
   bool mazda_radar_race;
   bool mazda_longitudinal;  // radar-teardown longitudinal
-  bool mazda_pcm_hold;    // the race holds the bus over the PCM's reads (Mitsubishi PCM)
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only

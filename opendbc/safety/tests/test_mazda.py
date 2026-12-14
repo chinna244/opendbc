@@ -13,8 +13,10 @@ from opendbc.safety.tests.common import CANPackerSafety, make_msg
 
 RACE = MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.EPS_HW
 DEBOUNCE = CarControllerParams.MAIN_OFF_DEBOUNCE_SAMPLES
-# safety params no longer read, which a new flag must not take: an older car side may still send them
-RETIRED_PARAMS = (4,)
+# safety params no longer read, which a new flag must not take: an older car side may still send them. 4: the legacy
+# EPS bit; 16: PCM_HOLD (the race holds on every PCM now); 32: the bench race calibration
+RETIRED_PCM_HOLD = 16
+RETIRED_PARAMS = (4, RETIRED_PCM_HOLD, 32)
 
 
 class TestMazdaSafetyParams(unittest.TestCase):
@@ -405,8 +407,13 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     slot = self.safety.safety_race_slot()
     self.assertNotEqual(libsafety_py.ffi.NULL, slot)
     self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    # Denso PCMs check every frame: no hold
-    self.assertEqual(0, slot.period_us)
+    # every PCM gets the bus hold, timed from 0xFD
+    self.assertEqual((20000, 0xfd), (slot.period_us, slot.beacon_addr))
+    # an extended ID whose base beats 0x21B and that no Mazda ECU accepts
+    self.assertEqual(0x21a, slot.hold_addr >> 18)
+    self.assertLess(slot.hold_addr, 1 << 29)
+    # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
+    self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
 
   # ---- the dash lead (mazda_shadow_build)
 
@@ -494,26 +501,19 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()
 
-  def test_hold_slot_holds_the_bus(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.PCM_HOLD)
+  def test_retired_hold_bit_changes_nothing(self):
     slot = self.safety.safety_race_slot()
-    self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    self.assertEqual((20000, 0xfd), (slot.period_us, slot.beacon_addr))
-    # an extended ID whose base beats 0x21B and that no Mazda ECU accepts
-    self.assertEqual(0x21a, slot.hold_addr >> 18)
-    self.assertLess(slot.hold_addr, 1 << 29)
-    # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
-    self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | RETIRED_PCM_HOLD)
+    self.assertEqual(slot, self.safety.safety_race_slot())
 
   def test_hold_slots_are_checked(self):
     # the panda sends hold frames without the tx hook, so the core offers a slot only if they are extended, lose to the
     # beacon and beat the sender (safety.h race_slot_checked)
     ffi = libsafety_py.ffi
-    for pcm_hold in (False, True):
-      self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | (MazdaSafetyFlags.PCM_HOLD if pcm_hold else 0))
-      slot = self.safety.safety_race_slot()
-      self.assertEqual(slot, self.safety.safety_a.setup.race_slot)
-      self.assertEqual(slot, self.safety.safety_b.setup.race_slot)
+    slot = self.safety.safety_race_slot()
+    self.assertNotEqual(ffi.NULL, slot)
+    self.assertEqual(slot, self.safety.safety_a.setup.race_slot)
+    self.assertEqual(slot, self.safety.safety_b.setup.race_slot)
     fields = [f for f, _ in ffi.typeof("RaceSlot").fields]
 
     def check(**changes):

@@ -30,11 +30,8 @@
 // Radar-race longitudinal (mazda_race.h): the radar stays alive and the panda replaces its CRZ_INFO
 // (mazda_race_build) by sending the next counter value ahead of it.
 #define MAZDA_PARAM_RADAR_RACE 8U
-// The race holds the bus when a PCM read would fall between the radar's frame and ours
-// (mazda_race_slot). The Mitsubishi PCM (PX2G) reads CRZ_INFO on its own 20 ms schedule and needs
-// it; a Denso PCM checks every frame, and the hold costs it only bus time.
-#define MAZDA_PARAM_PCM_HOLD 16U
-// 32 was the bench race calibration (removed); the bit is ignored.
+// 16 selected the race's bus hold; the race always holds now (mazda_race_slot) and the bit is
+// ignored. 32 was the bench race calibration (removed); the bit is ignored.
 // The angle EPS (mazda_angle.h, MazdaSafetyFlags.ANGLE): 0x243 carries M1 angle frames only.
 #define MAZDA_PARAM_ANGLE 64U
 // sunnypilot safety param: the TJA button is the MADS lateral switch
