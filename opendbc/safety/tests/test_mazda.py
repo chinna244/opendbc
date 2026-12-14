@@ -157,9 +157,9 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
 
   def test_stock_passthrough(self):
     # one sender per address, the Tesla test_stock_lkas_passthrough shape: the camera owns
-    # 0x243/0x440 whenever openpilot is not steering (stock lane keep, TJA/CTS and dash LDW
-    # stay live); steering hands them to openpilot. The fwd hook forwards the camera copy
-    # exactly while the tx hook vetoes ours, and vice versa. Under MADS lateral is its own
+    # 0x243/0x440 whenever openpilot is not steering (stock lane keep and dash LDW stay live; with
+    # the radar live TJA/CTS cannot arm, see mazda_fwd_clear); steering hands them to openpilot. The
+    # fwd hook forwards the camera copy exactly while the tx hook vetoes ours, and vice versa. Under MADS lateral is its own
     # axis, so cruise alone leaves the camera in charge; with MADS off lateral follows cruise
     for mads in (False, True):
       self.safety.set_mads_params(mads, False, False)
@@ -190,12 +190,15 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
             self.assertEqual(0, self.safety.safety_fwd_hook(2, addr), state)
     self.safety.set_mads_params(False, False, False)
 
-  def _cam_tja_press(self, ctr=5, **overrides):
+  def _tja_values(self, ctr=5, **overrides):
     # the wheel's idle pattern with the TJA bit: 00 09 ff Cx 00 00 00 00
     values = {"TJA_BUTTON": 1, "DISTANCE_LESS_INV": 1, "BIT1": 1, "BIT2": 1, "BIT3": 1, "CAN_OFF_INV": 1, "RES_INV": 1,
               "SET_P_INV": 1, "SET_M_INV": 1, "DISTANCE_MORE_INV": 1, "MODE_X_INV": 1, "MODE_Y_INV": 1, "CTR": ctr}
     values.update(overrides)
-    return self.packer.make_can_msg_safety("CRZ_BTNS", 2, values)
+    return values
+
+  def _cam_tja_press(self, ctr=5, **overrides):
+    return self.packer.make_can_msg_safety("CRZ_BTNS", 2, self._tja_values(ctr, **overrides))
 
   def test_no_button_reaches_the_camera(self):
     # openpilot never writes CRZ_BTNS on the camera bus: the TJA press there switches the
@@ -218,6 +221,53 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
       self.assertFalse(self._tx(self._button_msg(tja=True, resume=True)))
       self.assertFalse(self._tx(self._button_msg(tja=True, cancel=True)))
       self.assertEqual(controls_allowed, self._tx(self._button_msg(resume=True)))
+
+  # The camera's copy of CRZ_BTNS goes out without the TJA press while the radar is live (mazda_fwd_clear).
+  @property
+  def camera_gets_tja_press(self):
+    return bool(self.SAFETY_PARAM & MazdaSafetyFlags.LONG)
+
+  def test_the_camera_never_sees_a_tja_press_with_the_radar_live(self):
+    # the camera arms its own TJA/CTS on this press and then steers against openpilot; the car side keeps the press
+    for ctr in (0, 15):
+      for other in ({}, {"RES": 1, "RES_INV": 0}, {"CAN_OFF": 1, "CAN_OFF_INV": 0}, {"MODE_Y": 1, "MODE_Y_INV": 0}):
+        press = self.packer.make_can_msg_safety("CRZ_BTNS", 0, self._tja_values(ctr) | other)
+        released = self.packer.make_can_msg_safety("CRZ_BTNS", 0, self._tja_values(ctr, TJA_BUTTON=0) | other)
+        sent = press if self.camera_gets_tja_press else released
+        self.assertEqual(bytes(sent[0].data[0:8]), fwd_rewrite(self.safety, press), f"{ctr=} {other=}")
+        self.assertEqual(bytes(released[0].data[0:8]), fwd_rewrite(self.safety, released), f"{ctr=} {other=}")
+
+  def test_the_press_on_route_281(self):
+    # the driver's TJA press that armed the camera on route 7c735af5fce56485/00000281 (t 12.13), then the idle frame
+    press, idle = bytes.fromhex("0009ffcc00000000"), bytes.fromhex("0001ffd400000000")
+    self.assertEqual(press if self.camera_gets_tja_press else bytes.fromhex("0001ffcc00000000"),
+                     fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.assertEqual(idle, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, idle)))
+
+  def test_fwd_clear_changes_no_other_frame(self):
+    # the rule keys on the address and the bus alone: the same bytes anywhere else go out as received
+    dat = bytes.fromhex("ffffffffffffffff")
+    for bus, addr in ((1, 0x09d), (2, 0x09d), (0, 0x09c), (0, 0x09e), (0, 0x19d), (0, 0x49d), (0, 0x243), (0, 0x21b)):
+      self.assertEqual(dat, fwd_rewrite(self.safety, make_msg(bus, addr, 8, dat)), f"{bus=} {addr=:#x}")
+
+  def test_no_clear_under_a_relay_malfunction(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.set_relay_malfunction(True)
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.setUp()
+
+  def test_copies_that_clear_differently_clear_nothing(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.safety_b.setup.mazda_longitudinal = not self.safety.safety_a.setup.mazda_longitudinal
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.assertTrue(self.safety.safety_redundancy_fault)
+    self.setUp()
+
+  def test_no_clear_in_a_mode_without_the_hook(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.set_safety_hooks(CarParams.SafetyModel.noOutput, 0)
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.setUp()
 
 
 class TestMazdaEpsSafety(TestMazdaSafety):
@@ -368,6 +418,13 @@ def radar_emergency_msg(packer, bits, checksum=crz_info_checksum, **kwargs):
     dat[byte] ^= mask
   dat[7] = checksum(dat)
   return make_msg(0, 0x21b, 8, bytes(dat))
+
+
+def fwd_rewrite(safety, msg):
+  out = libsafety_py.ffi.new('CANPacket_t *')
+  out[0] = msg[0]
+  safety.safety_fwd_rewrite(out)
+  return bytes(out[0].data[0:8])
 
 
 def race_build(safety, stock, op, age_us=0, build="safety_race_build"):

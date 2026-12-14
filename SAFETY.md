@@ -47,6 +47,7 @@ are in panda's `tests/test_race.py`.
 | Gas counts as pressed above 32 of 4095 and stays pressed down to 16. Upstream counts any nonzero value; a resting foot reads 4 to 20. | `test_gas_pressed_bits`, `test_gas_pressed_hold` |
 | The MADS button is MRCC ON, or with the sunnypilot TJA param, the physical TJA button. | `TestMazdaTjaMads`, `TestMazdaMainOnMads` |
 | openpilot never presses TJA. With the TJA param it may send one byte-exact MRCC-off press, only while cruise is armed. | `test_tja_button_never_pressed_on_the_car_side`, `TestMazdaMrccOffCleanup` |
+| With the radar live (stock and the race), the camera's copy of CRZ_BTNS goes out without the driver's TJA press (bit 11), so the camera never arms its own TJA/CTS. Nothing else in any forwarded frame changes, and the car side keeps the press. Under the radar teardown the camera gets it as before. | `test_the_camera_never_sees_a_tja_press_with_the_radar_live`, `test_the_press_on_route_281`, `test_fwd_clear_changes_no_other_frame`, `test_copies_that_clear_differently_clear_nothing` |
 | `EPS_HW`: max torque 1320 instead of 800, driver multiplier 15 instead of 1, rates weighted where the EPS's torque map flattens (`mazda_flat_span`). | `TestMazdaEpsSafety` |
 
 ## Radar race (`RADAR_RACE`)

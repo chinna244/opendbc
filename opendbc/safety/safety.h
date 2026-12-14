@@ -535,6 +535,33 @@ bool safety_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32
   return slot_build_both(shadow_build_copy, stock, op, op_age_us, out);
 }
 
+static void fwd_clear_copy(const CANPacket_t *msg, uint8_t *clear) {
+  if (!safety.relay_malfunction) {
+    safety_setup.current_hooks->fwd_clear(msg, clear);
+  }
+}
+
+// Both copies name the bits to clear and must agree; the frame then loses them.
+void safety_fwd_rewrite(CANPacket_t *msg) {
+  if (safety_setup.current_hooks->fwd_clear != NULL) {
+    uint8_t clear_b[CANPACKET_DATA_SIZE_MAX] = {0};
+    uint8_t clear[CANPACKET_DATA_SIZE_MAX] = {0};
+    current_copy = &safety_b;
+    fwd_clear_copy(msg, clear_b);
+    current_copy = &safety_a;
+    fwd_clear_copy(msg, clear);
+    bool same = true;
+    for (unsigned int i = 0U; i < GET_LEN(msg); i++) {
+      same = same && (clear[i] == clear_b[i]);
+    }
+    if (safety_redundancy_check(same)) {
+      for (unsigned int i = 0U; i < GET_LEN(msg); i++) {
+        msg->data[i] &= (uint8_t)~clear[i];
+      }
+    }
+  }
+}
+
 int safety_fwd_hook(int bus_num, int addr) {
   current_copy = &safety_b;
   int destination_bus_b = fwd_hook_copy(bus_num, addr);

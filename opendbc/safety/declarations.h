@@ -270,6 +270,10 @@ typedef const RaceSlot *(*race_slot_hook)(void);
 typedef bool (*slot_build_hook)(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
 // the mode's shadow slot under its current param, or NULL
 typedef const ShadowSlot *(*shadow_slot_hook)(void);
+// zoompilot: sets in clear (zeroed, CANPACKET_DATA_SIZE_MAX bytes) the data bits to drop from the copy of a frame the
+// fwd hook let through (msg->bus is the bus it came from). Only clearing is possible: the header and every other bit
+// go out as received, and the received frame, which the rx hook and openpilot see, is not touched.
+typedef void (*fwd_clear_hook)(const CANPacket_t *msg, uint8_t *clear);
 
 typedef struct {
   safety_hook_init init;
@@ -287,6 +291,7 @@ typedef struct {
   slot_build_hook race_build;
   shadow_slot_hook shadow_slot;
   slot_build_hook shadow_build;
+  fwd_clear_hook fwd_clear;
 } safety_hooks;
 
 bool safety_rx_hook(const CANPacket_t *msg);
@@ -295,6 +300,7 @@ const RaceSlot *safety_race_slot(void);
 bool safety_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
 const ShadowSlot *safety_shadow_slot(void);
 bool safety_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out);
+void safety_fwd_rewrite(CANPacket_t *msg);
 bool get_longitudinal_allowed(void);
 
 // provided by the platform (firmware timer driver, or the test harness)
