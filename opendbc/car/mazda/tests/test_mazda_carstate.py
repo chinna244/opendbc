@@ -58,25 +58,25 @@ def test_carstate_runs_with_real_parsers(alpha_long):
 
 
 class TestStockFcw:
-  """0x21d (CAM_EMPTY) idles at STATUS 0x7f and leaves it only while the camera actively
-  shows its SCBS collision display (route 0000004d t+213). The payloads are the captured
-  idle and active frames from that route."""
+  """0x21d (CAM_EMPTY) is not a warning: it leaves its idle 0x7f for any close object ahead in drive,
+  counting down with the range (0x51 to 0x47 creeping up to a garage wall), and goes back on reverse.
+  The payloads are from a96a55132ec522c9/00000115, which raised a false FCW at 1.1 m/s."""
 
-  IDLE = bytes.fromhex("7f3fff00000affff")
-  ACTIVE = bytes.fromhex("52124b00000ad294")
+  IDLE = bytes.fromhex("7f3fff06502affff")
+  NEAR_WALL = (bytes.fromhex("51114706502ace73"), bytes.fromhex("4d0d3706502ad294"), bytes.fromhex("47071f06502ad294"))
 
   def feed_21d(self, CI, payload, i=0):
     ret, _ = feed(CI, i, (CAM_EMPTY, payload, 2))
     return ret
 
-  def test_display_active_sets_fcw(self):
+  def test_close_object_is_not_fcw(self):
     CI = car_interface()
     assert self.feed_21d(CI, self.IDLE).stockFcw is False
-    assert self.feed_21d(CI, self.ACTIVE, 1).stockFcw is True
-    assert self.feed_21d(CI, self.IDLE, 2).stockFcw is False
+    for i, payload in enumerate(self.NEAR_WALL, 1):
+      assert self.feed_21d(CI, payload, i).stockFcw is False
 
   def test_no_fcw_before_first_camera_frame(self):
-    # the parser reads STATUS as 0 before the first frame, which is != 0x7f
+    # the parser reads every camera signal as 0 before the first frame
     ret, _ = car_interface().update([(0, [])])
     assert ret.stockFcw is False
 

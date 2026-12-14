@@ -159,7 +159,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # The camera's last CAM_LANEINFO payload and its staleness, latched by the interface.
     self.cam_laneinfo_raw: bytes | None = None
     self.cam_laneinfo_stale_frames = CAM_LANEINFO_FRESH_FRAMES
-    self.cam_empty_seen = False
     # The body ECU owns the standstill brake hold.
     self.body_hold = False
     # The DSC is braking for the cruise request, which holds the engine at fuel cut.
@@ -457,13 +456,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # Require fresh CAM_LANEINFO because missing and stale parser values can appear settled.
     cam_laneinfo_fresh = self.cam_laneinfo_live
 
-    # 0x21d leaves its idle 0x7f status only while the collision warning is displayed.
-    if not self.cam_empty_seen:
-      self.cam_empty_seen = len(cp_cam.vl_all["CAM_EMPTY"]["STATUS"]) > 0
-    cam_empty = cp_cam.vl["CAM_EMPTY"]
+    # Not 0x21d (CAM_EMPTY): it leaves its idle 0x7f for any close object ahead in drive, counting down with
+    # the range, and is back on reverse. Creeping up to a garage wall set it (a96a55132ec522c9/00000115).
     ped = cp_cam.vl["CAM_PEDESTRIAN"]
-    ret.stockFcw = (self.cam_empty_seen and cam_empty["STATUS"] != 0x7F) or \
-                   ped["PED_WARNING"] == 1 or ped["BRAKE_WARNING"] == 1
+    ret.stockFcw = ped["PED_WARNING"] == 1 or ped["BRAKE_WARNING"] == 1
     # The camera's brake request, which the brake ECU acts on (0x25D byte 0 bit 3; idle in 13.7 M frames).
     ret.stockAeb = ped["BRAKE_REQUEST"] == 1
     if not self.radar_teardown:
@@ -675,7 +671,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       ("CAM_LANEINFO", float("nan")),
       ("CAM_SETTINGS", float("nan")),
       ("CAM_TRAFFIC_SIGNS", float("nan")),
-      ("CAM_EMPTY", float("nan")),
       ("CAM_PEDESTRIAN", float("nan")),
     ]
     return {
