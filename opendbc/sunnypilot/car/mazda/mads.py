@@ -30,6 +30,9 @@ TJA_MRCC_TX_PERIOD = 0.2  # s between undo presses
 TJA_MRCC_ARM_WAIT_FRAMES = int(1.0 / DT_CTRL)
 # The white wheel waits this long on a fully-off, quiet cruise before it displays.
 MADS_WHITE_HUD_OFF_CONFIRM_FRAMES = int(0.5 / DT_CTRL)
+# Leaving a stop, card's CC still carries the latActive controlsd computed on the stopped carState: the standstill
+# pause holds this long past the stop for latActive to come back (controlsd answers within a frame or two).
+MADS_WHITE_HUD_LAUNCH_FRAMES = int(0.2 / DT_CTRL)
 
 # The camera's own TJA (CAM_LANEINFO.TJA, native) must read nonzero this long, fresh, while
 # openpilot steers before it is pressed off: a passed press shows TJA=2 for under 0.5 s on its own.
@@ -155,6 +158,8 @@ class MadsCarController:
     # The white wheel rides the alert frame; on_bus tracks that the white bit is on the wire.
     self.mads_white_hud_off_frames = 0
     self.mads_white_hud_on_bus = False
+    # Frames since the car was last stopped under the race with MADS active (the standstill pause)
+    self.mads_white_hud_stop_frames = MADS_WHITE_HUD_LAUNCH_FRAMES
     # The camera's own TJA pressed off while openpilot steers (one episode per nonzero stretch).
     self.camera_tja_frames = 0
     self.camera_tja_presses = 0
@@ -330,17 +335,36 @@ class MadsCarController:
     # cruise armed and not engaged the stock camera sends TJA=2 itself while openpilot steers (route 00000029 t=52-69).
     owned = self.radar_session.control_active and CS.radar_bus_healthy
     race_cruise = self.radar_race and CC_SP.mads.active and (CS.mrcc_armed_raw or CS.cruise_available or CS.cruise_enabled)
-    cruising = not session_ambiguous and CC.latActive and CS.out.canValid and ((CC.enabled and owned) or race_cruise)
+    # Under the race controlsd drops latActive at a stop (|vEgo| <= max(minSteerSpeed, 0.3) or standstill); with MADS
+    # still active and no steer fault the wheel stays white through the stop and the launch out of it, until latActive
+    # is back. TJA=2 with the race radar holding the car at a stop was never logged before this (2026-12-14): watch
+    # every held stop on the first drives. The radar teardown keeps latActive.
+    stopped = abs(CS.out.vEgo) <= max(self.CP.minSteerSpeed, 0.3) or CS.out.standstill
+    pause_ok = race_cruise and not CS.out.steerFaultTemporary and not CS.out.steerFaultPermanent
+    if pause_ok and stopped:
+      self.mads_white_hud_stop_frames = 0
+    elif not pause_ok or CC.latActive:
+      self.mads_white_hud_stop_frames = MADS_WHITE_HUD_LAUNCH_FRAMES
+    else:
+      self.mads_white_hud_stop_frames = min(self.mads_white_hud_stop_frames + 1, MADS_WHITE_HUD_LAUNCH_FRAMES)
+    standstill_pause = self.mads_white_hud_stop_frames < MADS_WHITE_HUD_LAUNCH_FRAMES
+    steering = CC.latActive or standstill_pause
+    cruising = not session_ambiguous and steering and CS.out.canValid and ((CC.enabled and owned) or race_cruise)
 
     # Every button a TJA wheel carries: TJA, MRCC, SET+/-, RES, DISTANCE, plus the
     # synthesized ICBM set presses and openpilot's own cancel/resume.
     speed_buttons = (CS.resume_button or CS.accel_button or CS.decel_button or CS.distance_button or
                      CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS or CC.cruiseControl.resume)
     # With the race's cruise engaged the set-speed buttons only move the set speed: the dash's white wheel stays on through
-    # them (it is the radar's, so a TJA=2 gap was a dash gap). TJA, MRCC and cancel still withdraw it.
-    if race_cruise and CS.cruise_enabled:
-      speed_buttons = False
-    button_activity = (CS.tja_button or CS.mrcc_button or CS.cancel_button or CC.cruiseControl.cancel or speed_buttons)
+    # them (it is the radar's, so a TJA=2 gap was a dash gap). Under the race RES and the wheel's cancel keep it too, as the
+    # stock camera keeps TJA=2 through both (route 0000013d t=62.3 RES, t=112.7/113.2 cancel). TJA, MRCC and openpilot's
+    # own cancel still withdraw it.
+    if race_cruise:
+      speed_buttons = not CS.cruise_enabled and (CS.accel_button or CS.decel_button or CS.distance_button or
+                                                 CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS)
+    # CAN_OFF is openpilot's own cancel on the bus; only the wheel's cancel press is kept through
+    cancel = CS.can_off_button if race_cruise else CS.cancel_button
+    button_activity = (CS.tja_button or CS.mrcc_button or cancel or CC.cruiseControl.cancel or speed_buttons)
 
     white_allowed = (
       bool(self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON) and

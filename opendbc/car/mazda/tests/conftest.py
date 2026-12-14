@@ -130,7 +130,7 @@ def car_controller(alpha_long=True, candidate=CAR.MAZDA_CX5_2022, cruise_request
 
 def car_state(standstill=False, gas=False, brake_pressed=False, v_ego=0., a_ego=0., driver_torque=0.,
               steering_pressed=False, available=True, cruise_engaged=False, can_valid=True, buttons=(),
-              steer_angle=0.) -> structs.CarState:
+              steer_angle=0., steer_fault=False, steer_fault_permanent=False) -> structs.CarState:
   """structs.CarState with the fields the controller reads off CS.out."""
   ret = structs.CarState()
   ret.canValid = can_valid
@@ -143,6 +143,8 @@ def car_state(standstill=False, gas=False, brake_pressed=False, v_ego=0., a_ego=
   ret.steeringTorque = driver_torque
   ret.steeringPressed = steering_pressed
   ret.steeringAngleDeg = steer_angle
+  ret.steerFaultTemporary = steer_fault
+  ret.steerFaultPermanent = steer_fault_permanent
   ret.cruiseState.available = available
   ret.cruiseState.enabled = cruise_engaged
   ret.buttonEvents = [structs.CarState.ButtonEvent(pressed=True, type=b) for b in buttons]
@@ -190,7 +192,7 @@ def set_car_state(cs: CarState, out=None, *, friction_braking=False, gear_box=0,
                   radar_acc_active=True, radar_accel=0., radar_hold=False, body_hold=False,
                   lkas_blocked=False, lkas_effective=0, steer_startup_hold=False, lkas_allowed_speed=True, hud_fitted=True, lkas_rejected=0,
                   crz_btns_counter=0,
-                  cancel_button=0, accel_button=0, decel_button=0,
+                  cancel_button=0, can_off_button=0, accel_button=0, decel_button=0, resume_button=0,
                   tja_button=0, mrcc_button=0,
                   mrcc_armed_raw=False, cruise_available=None, cruise_enabled=None,
                   cam_laneinfo_raw=None, cam_laneinfo_live=False, stock_set_allowed=True,
@@ -221,6 +223,8 @@ def set_car_state(cs: CarState, out=None, *, friction_braking=False, gear_box=0,
   cs.lkas_rejected = lkas_rejected
   cs.crz_btns_counter = crz_btns_counter
   cs.cancel_button = cancel_button
+  cs.can_off_button = can_off_button
+  cs.resume_button = resume_button
   cs.accel_button = accel_button
   cs.decel_button = decel_button
   cs.tja_button = tja_button
