@@ -61,18 +61,21 @@ FB_SLOW_ADDR = 0x6B3
 # ignition with a permanent cause that says which side needs updating (Cause.BUILD_OLD: the EPS, flash it; BUILD_NEW:
 # openpilot; CAL_UNKNOWN: the EPS's calibration, flash it). The earlier firmwares (0x0A, 0x0C, 0x0D, 0x10) are no longer driven;
 # eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda_angle.h, in
-# the same change. The calibration block is unchanged from 0x10 (v3, revision 2.8), so CAL_ID alone does not tell v3,
-# v4 and v5 apart: the build is checked with it, and (0x10, CAL_ID) is refused.
-# Bridge (owner, 2026-12-14): v4 (0x11) is accepted too until v5 is proof-stamped and flashed, each build only with
-# its own telemetry layout (LAYOUT_BUILDS). Remove the 0x11 entries once every car runs v5.
+# the same change. v3 (0x10), v4 (0x11) and v5 (0x12) share one calibration block (0x13B7), so its id alone does not
+# tell them apart: the build is checked with it.
+# v5 (0x12, revision 3.0) is not accepted: it dropped out on the road twice (TRACK_FAULT after an assisted curve), which
+# is what v5.1 fixes, and the owner counts a dropout as a safety issue. A v5 EPS gets BUILD_OLD: update the EPS.
+# Bridge (owner, 2026-12-14): v4 (0x11) with its own block (CAL_ID_V4) is accepted too, only on its own telemetry
+# layout (LAYOUT_BUILDS). Remove the 0x11 entries once every car runs the current firmware.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
 # tolerance: otherwise REASON 6 ANGLE_INVALID, not latched, tried again every tick (ENGAGE_ACCEPT_S).
-BUILD_ID = 0x12           # v5, revision 3.0
-CAL_ID = 0x13B7           # cal_target_r9b as calibration v12, the spec27 serialiser's
+BUILD_ID = 0x13           # v5.1, revision 3.1
+CAL_ID = 0xFA90           # cal_target_r9c as calibration v12, the spec's serialiser's
 BUILD_V4 = 0x11          # v4, revision 2.9: the bridge pair
-FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9b", (BUILD_V4, CAL_ID): "cal_target_r9b"}
+CAL_ID_V4 = 0x13B7       # cal_target_r9b, the block v4 carries
+FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9c", (BUILD_V4, CAL_ID_V4): "cal_target_r9b"}
 LAYOUT_VERSION = 5        # telemetry layout, every 0x6B3 byte 0 [7:4] (5: byte 1 bit 3 AT_LIMIT)
 LAYOUT_BUILDS = {4: BUILD_V4, LAYOUT_VERSION: BUILD_ID}   # the layout each accepted build speaks (bridge: v4 on 4)
 LAYOUTS_NAMING_BUILD = (4, LAYOUT_VERSION)   # IDENT pages whose BUILD names an older or newer EPS for the alert
