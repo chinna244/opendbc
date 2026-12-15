@@ -167,7 +167,6 @@ class TestRaceWhiteWheel:
     ("visual alert", dict(visual_alert=VisualAlert.steerRequired)),
     ("wheel button held", dict(tja_button=1)),
     ("MRCC button held", dict(mrcc_button=1)),
-    ("openpilot cancel", dict(cancel=True)),
     ("openpilot cancel on the bus", dict(cancel_button=1, can_off_button=1)),
     ("stale camera frame", dict(cam_laneinfo_live=False)),
     ("unknown camera payload", dict(cam_laneinfo_raw=b"\xff" * 8)),
@@ -234,20 +233,35 @@ class TestRaceWhiteWheel:
     hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=False, cruise_available=False, cruise_enabled=False)
     assert any(is_white(d) for _, d in hud) and cc.mads_white_hud_on_bus
 
-  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(decel_button=1),
-                                      dict(send_button=SendButtonState.increase),
-                                      dict(resume=True)])
-  def test_set_speed_buttons_keep_it_while_engaged(self, button):
+  @pytest.mark.parametrize("engaged", [True, False])
+  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(decel_button=1), dict(distance_button=1),
+                                      dict(send_button=SendButtonState.increase)])
+  def test_set_speed_buttons_keep_it(self, button, engaged):
+    # engaged they move the set speed; armed, SET engages cruise: white on every frame of the press either way
     cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": True, "cruise_enabled": True, "long_active": True}
+    kw = {**self.KW, "available": True, "cruise_engaged": engaged, "cruise_enabled": engaged, "long_active": engaged}
     drive(cc, cs, 2 * CADENCE + 5, **kw)
     assert cc.mads_white_hud_on_bus
-    drive(cc, cs, CADENCE, **kw, **button)
+    hud, _ = drive(cc, cs, CADENCE, **kw, **button)
+    assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
+
+  def test_kept_from_the_set_press_to_the_brake(self):
+    # SET engages cruise, then the brake ends it: openpilot's cancel is up for the 2-4 frames until the PCM drops out
+    # (routes 0000002d to 00000033), and the wheel never leaves the bus
+    cc, cs = tja_controller()
+    armed = {**self.KW, "available": True, "cruise_engaged": False, "cruise_enabled": False, "long_active": False}
+    engaged = {**armed, "cruise_engaged": True, "cruise_enabled": True, "long_active": True}
+    drive(cc, cs, 2 * CADENCE + 5, **armed)
     assert cc.mads_white_hud_on_bus
+    for frames, kw in ((10, {**armed, "accel_button": 1}), (CADENCE, engaged),
+                       (4, {**engaged, "long_active": False, "enabled": False, "cancel": True}), (CADENCE, armed)):
+      hud, _ = drive(cc, cs, frames, **kw)
+      assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
 
   @pytest.mark.parametrize("engaged", [True, False])
-  @pytest.mark.parametrize("button", [dict(resume_button=1), dict(resume=True), dict(cancel_button=1)])
-  def test_res_and_wheel_cancel_keep_it(self, button, engaged):
+  @pytest.mark.parametrize("button", [dict(resume_button=1), dict(resume=True), dict(cancel_button=1),
+                                      dict(cancel=True)])
+  def test_res_and_cancel_keep_it(self, button, engaged):
     # the stock camera keeps TJA=2 through RES and the wheel's cancel (route 0000013d t=62.3, 112.7, 113.2)
     cc, cs = tja_controller()
     kw = {**self.KW, "available": True, "cruise_engaged": engaged, "cruise_enabled": engaged, "long_active": engaged}
@@ -256,10 +270,10 @@ class TestRaceWhiteWheel:
     drive(cc, cs, CADENCE, **kw, **button)
     assert cc.mads_white_hud_on_bus
 
-  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(send_button=SendButtonState.increase)])
-  def test_set_speed_buttons_withdraw_it_when_not_engaged(self, button):
+  @pytest.mark.parametrize("button", [dict(accel_button=1), dict(send_button=SendButtonState.increase), dict(cancel=True)])
+  def test_buttons_withdraw_it_with_cruise_off(self, button):
     cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": False, "cruise_enabled": False, "long_active": False}
+    kw = {**self.KW, "mrcc_armed_raw": False, "available": False, "cruise_available": False, "cruise_enabled": False}
     drive(cc, cs, 2 * CADENCE + 5, **kw)
     assert cc.mads_white_hud_on_bus
     drive(cc, cs, 3, **kw, **button)

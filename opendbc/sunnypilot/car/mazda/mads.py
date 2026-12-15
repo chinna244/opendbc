@@ -318,8 +318,8 @@ class MadsCarController:
     On a TJA-declared car with MADS active and cruise fully off, or with openpilot steering and
     cruising under alpha long (radar held silent, or the radar race with cruise armed or engaged), the white-wheel TJA=2 state
     is XORed into the camera's current payload, but only onto an exact allowlisted idle base:
-    TJA=2 is not display-only, the body reads the same frame. Every cruise interaction fails
-    closed, and a white wheel HUD state that became unsafe is withdrawn immediately, outside
+    TJA=2 is not display-only, the body reads the same frame. Outside the race every cruise interaction
+    fails closed, and a white wheel HUD state that became unsafe is withdrawn immediately, outside
     the cadence.
     """
     # the radar teardown's hand-back (handback_active) leaves who owns the arm ambiguous
@@ -355,16 +355,14 @@ class MadsCarController:
     # synthesized ICBM set presses and openpilot's own cancel/resume.
     speed_buttons = (CS.resume_button or CS.accel_button or CS.decel_button or CS.distance_button or
                      CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS or CC.cruiseControl.resume)
-    # With the race's cruise engaged the set-speed buttons only move the set speed: the dash's white wheel stays on through
-    # them (it is the radar's, so a TJA=2 gap was a dash gap). Under the race RES and the wheel's cancel keep it too, as the
-    # stock camera keeps TJA=2 through both (route 0000013d t=62.3 RES, t=112.7/113.2 cancel). TJA, MRCC and openpilot's
-    # own cancel still withdraw it.
+    # Under the race the dash's white wheel is the radar's, so a TJA=2 gap is a dash gap. With cruise armed or engaged it
+    # stays on through SET, RES, DISTANCE and the wheel's cancel, as the stock camera keeps TJA=2 through RES and cancel
+    # (route 0000013d t=62.3, t=112.7/113.2), and through openpilot's cancel request, which is up for 2-4 frames each time
+    # the brake ends cruise (routes 0000002d to 00000033). TJA, MRCC and CAN_OFF on the bus still withdraw it.
     if race_cruise:
-      speed_buttons = not CS.cruise_enabled and (CS.accel_button or CS.decel_button or CS.distance_button or
-                                                 CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS)
-    # CAN_OFF is openpilot's own cancel on the bus; only the wheel's cancel press is kept through
-    cancel = CS.can_off_button if race_cruise else CS.cancel_button
-    button_activity = (CS.tja_button or CS.mrcc_button or cancel or CC.cruiseControl.cancel or speed_buttons)
+      button_activity = CS.tja_button or CS.mrcc_button or CS.can_off_button
+    else:
+      button_activity = CS.tja_button or CS.mrcc_button or CS.cancel_button or CC.cruiseControl.cancel or speed_buttons
 
     white_allowed = (
       bool(self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON) and

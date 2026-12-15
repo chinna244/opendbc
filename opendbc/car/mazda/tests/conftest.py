@@ -193,7 +193,7 @@ def set_car_state(cs: CarState, out=None, *, friction_braking=False, gear_box=0,
                   lkas_blocked=False, lkas_effective=0, steer_startup_hold=False, lkas_allowed_speed=True, hud_fitted=True, lkas_rejected=0,
                   crz_btns_counter=0,
                   cancel_button=0, can_off_button=0, accel_button=0, decel_button=0, resume_button=0,
-                  tja_button=0, mrcc_button=0,
+                  distance_button=0, tja_button=0, mrcc_button=0,
                   mrcc_armed_raw=False, cruise_available=None, cruise_enabled=None,
                   cam_laneinfo_raw=None, cam_laneinfo_live=False, stock_set_allowed=True,
                   **out_kwargs) -> CarState:
@@ -227,6 +227,7 @@ def set_car_state(cs: CarState, out=None, *, friction_braking=False, gear_box=0,
   cs.resume_button = resume_button
   cs.accel_button = accel_button
   cs.decel_button = decel_button
+  cs.distance_button = distance_button
   cs.tja_button = tja_button
   cs.mrcc_button = mrcc_button
   cs.mrcc_armed_raw = mrcc_armed_raw
