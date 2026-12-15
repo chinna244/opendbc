@@ -14,7 +14,7 @@ import pytest
 
 from opendbc.car.mazda import mazdacan
 from opendbc.sunnypilot.car.mazda.mads import MADS_HUD_SAFE_BASE_PAYLOADS, MADS_HUD_WHITE_TJA_XOR, \
-  MADS_WHITE_HUD_LAUNCH_FRAMES, MADS_WHITE_HUD_OFF_CONFIRM_FRAMES, apply_mads_white_hud, white_hud_allowlist_base
+  MADS_WHITE_HUD_LAUNCH_FRAMES, apply_mads_white_hud, white_hud_allowlist_base
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
 from opendbc.car.mazda.tests.conftest import (CAM_LANEINFO, CRZ_CTRL, SendButtonState, VisualAlert, car_control,
@@ -264,76 +264,6 @@ class TestRaceWhiteWheel:
     assert cc.mads_white_hud_on_bus
     drive(cc, cs, 3, **kw, **button)
     assert not cc.mads_white_hud_on_bus
-
-  @pytest.mark.parametrize("sign", [1., -1.])
-  def test_tight_turn_withdraws_it_with_hysteresis(self, sign):
-    # the radar cancelled its engaged cruise past ~390 deg under our TJA=2 (routes 0000002b, 00000030, 00000031): gone
-    # at 300, kept off until below 260, then back after the usual confirm
-    cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": True, "cruise_enabled": True, "long_active": True, "v_ego": 2.}
-    drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=sign * 299.)
-    assert cc.mads_white_hud_on_bus, "below the limit"
-    hud, sends = drive(cc, cs, 1, **kw, steer_angle=sign * 300.)
-    assert not cc.mads_white_hud_on_bus and not any(is_white(d) for _, d in hud), "withdrawn at once, off cadence"
-    assert hud, "the withdrawal is sent immediately"
-    hud, sends = drive(cc, cs, 2 * CADENCE, **kw, steer_angle=sign * 261.)
-    assert not cc.mads_white_hud_on_bus and not any(is_white(d) for _, d in hud), "hysteresis holds it off"
-    assert not any(d[4] & 0x20 for a, d, b in sends if a == CRZ_CTRL)
-    drive(cc, cs, 1, **kw, steer_angle=sign * 260.)
-    assert cc.mads_white_hud_tight_turn, "260 still latched"
-    hud, _ = drive(cc, cs, MADS_WHITE_HUD_OFF_CONFIRM_FRAMES - 1, **kw, steer_angle=sign * 259.)
-    assert not cc.mads_white_hud_tight_turn and not cc.mads_white_hud_on_bus, "the confirm delay runs on return"
-    drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=sign * 259.)
-    assert cc.mads_white_hud_on_bus, "back after unwinding"
-
-  def test_tight_turn_latch_clears_when_cruise_leaves(self):
-    cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": True, "cruise_enabled": True, "long_active": True, "v_ego": 2.}
-    drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=400.)
-    assert cc.mads_white_hud_tight_turn and not cc.mads_white_hud_on_bus
-    drive(cc, cs, 1, **{**kw, "mads_active": False}, steer_angle=280.)
-    assert not cc.mads_white_hud_tight_turn
-
-  def test_tight_turn_latch_clears_when_the_radar_disengages(self):
-    # the radar's cruise drops (MADS on, still armed): the latch clears and the armed white wheel returns after the confirm
-    cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": True, "cruise_enabled": True, "long_active": True, "v_ego": 2.}
-    drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=400.)
-    assert cc.mads_white_hud_tight_turn and not cc.mads_white_hud_on_bus
-    off = {**kw, "cruise_engaged": False, "cruise_enabled": False, "long_active": False}
-    drive(cc, cs, 1, **off, steer_angle=400.)
-    assert not cc.mads_white_hud_tight_turn and not cc.mads_white_hud_on_bus
-    drive(cc, cs, 2 * CADENCE + 5, **off, steer_angle=400.)
-    assert cc.mads_white_hud_on_bus
-
-  def test_tight_turn_keeps_it_while_only_armed(self):
-    # armed, not engaged: no cruise to cancel; armed turns past 300 deg are ~3 a drive and never cancelled anything
-    cc, cs = tja_controller()
-    kw = {**self.KW, "available": True, "cruise_engaged": False, "cruise_enabled": False, "long_active": False,
-          "v_ego": 2.}
-    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=450.)
-    assert cc.mads_white_hud_on_bus and not cc.mads_white_hud_tight_turn and is_white(hud[-1][1])
-
-  def test_tight_turn_keeps_the_mads_only_wheel(self):
-    # cruise fully off: no radar cruise to cancel (77 turns past 370 deg with TJA=2 and cruise off, none an issue)
-    cc, cs = tja_controller()
-    kw = {**self.KW, "mrcc_armed_raw": False, "available": False, "cruise_available": False, "cruise_enabled": False,
-          "v_ego": 2.}
-    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **kw, steer_angle=450.)
-    assert cc.mads_white_hud_on_bus and not cc.mads_white_hud_tight_turn and is_white(hud[-1][1])
-
-  def test_tight_turn_teardown_is_unchanged(self):
-    # the teardown has no race radar: openpilot owning cruise keeps the wheel through a tight turn
-    cc = car_controller(teardown=True)
-    cc.CP_SP.flags |= MazdaFlagsSP.TJA_BUTTON
-    cs = mazda_car_state(cc.CP, cc.CP_SP)
-    set_car_state(cs, cam_laneinfo_raw=BASE, cam_laneinfo_live=True, cruise_available=True, cruise_enabled=True,
-                  mrcc_armed_raw=True, v_ego=2., steer_angle=450.)
-    cs.radar_bus_healthy = True
-    cc.radar_session.control_active = True
-    white = [cc.update_white_hud(car_control(enabled=True, lat_active=True), car_control_sp(mads_active=True), cs)
-             for _ in range(60)]
-    assert white[-1]
 
   def test_teardown_is_unchanged(self):
     # race_cruise never applies under the radar teardown: MADS steering, cruise on, openpilot not engaged

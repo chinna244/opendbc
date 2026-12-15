@@ -33,13 +33,6 @@ MADS_WHITE_HUD_OFF_CONFIRM_FRAMES = int(0.5 / DT_CTRL)
 # Leaving a stop, card's CC still carries the latActive controlsd computed on the stopped carState: the standstill
 # pause holds this long past the stop for latActive to come back (controlsd answers within a frame or two).
 MADS_WHITE_HUD_LAUNCH_FRAMES = int(0.2 / DT_CTRL)
-# Under the race the radar cancelled its own cruise in tight turns while our frame carried TJA=2 (HANDS_OFF_STEERING and
-# FCW_ALARM, no brake or button, "CTS disabled" on the dash): routes 0000002b t=303.7 (-390 deg), 00000030 t=184.0
-# (401 deg), 00000031 t=298.6 (-402 deg), all at 4-7 mph; 352 and 366 deg held. 300 deg is 0.46-0.92 s ahead of
-# each cancel (the wheel turned ~200 deg/s); only 2 other turns ever passed it under the race. Withdrawn past
-# TURN_OFF and allowed again below TURN_ON (then the usual confirm delay).
-MADS_WHITE_HUD_TURN_OFF_DEG = 300.
-MADS_WHITE_HUD_TURN_ON_DEG = 260.
 
 # The camera's own TJA (CAM_LANEINFO.TJA, native) must read nonzero this long, fresh, while
 # openpilot steers before it is pressed off: a passed press shows TJA=2 for under 0.5 s on its own.
@@ -167,8 +160,6 @@ class MadsCarController:
     self.mads_white_hud_on_bus = False
     # Frames since the car was last stopped under the race with MADS active (the standstill pause)
     self.mads_white_hud_stop_frames = MADS_WHITE_HUD_LAUNCH_FRAMES
-    # A tight turn under the race withdraws the white wheel (hysteresis latch, MADS_WHITE_HUD_TURN_*_DEG)
-    self.mads_white_hud_tight_turn = False
     # The camera's own TJA pressed off while openpilot steers (one episode per nonzero stretch).
     self.camera_tja_frames = 0
     self.camera_tja_presses = 0
@@ -358,14 +349,6 @@ class MadsCarController:
       self.mads_white_hud_stop_frames = min(self.mads_white_hud_stop_frames + 1, MADS_WHITE_HUD_LAUNCH_FRAMES)
     standstill_pause = self.mads_white_hud_stop_frames < MADS_WHITE_HUD_LAUNCH_FRAMES
     steering = CC.latActive or standstill_pause
-    # The stock camera has no angle limit to copy (TJA=2 up to 494 deg, all with cruise off). Only the race radar's
-    # engaged cruise is gated: armed or off it has no cruise to cancel, and armed turns past 300 deg (~3 a drive) never
-    # cancelled anything.
-    turn_angle = abs(CS.out.steeringAngleDeg)
-    if not (race_cruise and CS.cruise_enabled) or turn_angle < MADS_WHITE_HUD_TURN_ON_DEG:
-      self.mads_white_hud_tight_turn = False
-    elif turn_angle >= MADS_WHITE_HUD_TURN_OFF_DEG:
-      self.mads_white_hud_tight_turn = True
     cruising = not session_ambiguous and steering and CS.out.canValid and ((CC.enabled and owned) or race_cruise)
 
     # Every button a TJA wheel carries: TJA, MRCC, SET+/-, RES, DISTANCE, plus the
@@ -389,7 +372,6 @@ class MadsCarController:
       white_hud_allowlist_base(CS.cam_laneinfo_raw) is not None and
       CC.hudControl.visualAlert == VisualAlert.none and
       not button_activity and
-      not self.mads_white_hud_tight_turn and
       ((CC_SP.mads.active and mrcc_off) or cruising)
     )
     if white_allowed:
