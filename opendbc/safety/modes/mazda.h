@@ -48,10 +48,15 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
     update_sample(&safety.torque_driver, torque_driver_new);
   }
 
+  if (safety_setup.mazda_radar_race) {
+    mazda_turn_hold_rx(msg);
+  }
+
   // enter controls on rising edge of ACC, exit controls on ACC off. Under the radar teardown the
   // radar's CRZ_CTRL is gone and PEDALS carries cruise (mazda_teardown_rx).
   if (!safety_setup.mazda_longitudinal && msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
-    bool cruise_engaged = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT);
+    // through a tight-turn hold the PCM, not the radar, is the cruise (mazda_race.h)
+    bool cruise_engaged = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT) || safety.mazda_turn_hold;
     pcm_cruise_check(cruise_engaged);
     // With the TJA button owning lateral, MRCC no longer drives the MADS main edge: its
     // falling edge would exit the panda's lateral while the software's MADS stays on.

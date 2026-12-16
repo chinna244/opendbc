@@ -45,6 +45,8 @@
 
 // CRZ_CTRL's CRZ_ACTIVE
 #define MAZDA_CRZ_CTRL_ACTIVE_BIT 3U
+// CRZ_CTRL's HANDS_OFF_STEERING
+#define MAZDA_CRZ_CTRL_HANDS_OFF_BIT 48U
 
 // CRZ_INFO's checksum, as the radar computes it: 0xFF minus the byte sum, without the STOPPING and
 // RESUME_UNLATCHING bits (mazdacan.crz_info_checksum).

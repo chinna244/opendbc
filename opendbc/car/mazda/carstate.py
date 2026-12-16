@@ -132,6 +132,14 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # cycle's race and radar accels over the echo's window; per cycle, the echoes of the radar's
     # command; how long the echo has been stale; how long the race has run free of the gas.
     self.race_frames_this_update: list[float] = []
+    # The race's tight-turn hold (mazda_race.h): the radar cancelled its cruise on the wheel angle and
+    # the panda's race frames keep the PCM in cruise. Cycles since such a frame; the hold; and the PCM
+    # still in cruise after a hold ended, which the controller cancels.
+    self.race_in_cruise_age = RACE_LIVE_FRAMES
+    self.race_radar_off = False
+    self.turn_hold = False
+    self.turn_hold_orphan = False
+    self.radar_set_allowed = False
     self.race_accels: deque[list[float]] = deque(maxlen=RACE_ECHO_WINDOW_FRAMES + 1)
     self.radar_accels: deque[list[float]] = deque(maxlen=RACE_ECHO_WINDOW_FRAMES + 1)
     self.race_radar_taken: deque[int] = deque(maxlen=RACE_RADAR_TAKEN_WINDOW_FRAMES)
@@ -294,6 +302,19 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     settled = cam_laneinfo_fresh and not (laneinfo["NO_ERR_BIT"] or laneinfo["ERR_BIT"])
     self.fsc_settled_frames = self.fsc_settled_frames + 1 if settled else 0
 
+  def update_turn_hold(self, cp, ret) -> None:
+    """The panda's tight-turn hold, read off its own race frames: in cruise while the radar's are not.
+    The panda decides; this ends with it, or on the brake, a cancel press or the PCM first."""
+    radar_active = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1
+    pcm_active = cp.vl["PEDALS"]["ACC_ACTIVE"] == 1
+    btns = cp.vl["CRZ_BTNS"]
+    driver_off = ret.brakePressed or any(btns[s] == 1 for s in ("CAN_OFF", "CANCEL", "MODE_X", "MODE_Y"))
+    racing = self.race_in_cruise_age < RACE_LIVE_FRAMES and pcm_active and not driver_off
+    held = self.turn_hold
+    self.turn_hold = not radar_active and racing and (held or self.cruise_enabled)
+    self.turn_hold_orphan = not radar_active and pcm_active and not self.turn_hold and (held or self.turn_hold_orphan)
+    self.radar_set_allowed = cp.vl["CRZ_INFO"]["ACC_SET_ALLOWED"] == 1
+
   def update_race(self, cp) -> bool:
     """The live radar's CRZ_INFO, and whether the PCM still takes the race frames (values.RACE_*):
     True once its 0x21F echo shows the radar's command RACE_RADAR_TAKEN times in a window, or a
@@ -301,8 +322,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     race has run RACE_SETTLE_T after it starts or after a gap in the panda's frames, which the echo
     trails. The gas does not pause it: the panda races through a press."""
     info = cp.vl["CRZ_INFO"]
-    self.radar_accel = info["ACCEL_CMD"]
-    self.radar_acc_active = info["ACC_ACTIVE"] == 1
+    # off, the radar's field reads full scale, which is no command
+    self.radar_accel = 0. if self.turn_hold else info["ACCEL_CMD"]
+    self.radar_acc_active = info["ACC_ACTIVE"] == 1 or self.turn_hold
     self.radar_hold = any(info[s] == 1 for s in ("STOPPING", "STOPPING_2"))
 
     self.race_accels.append(self.race_frames_this_update)
@@ -489,7 +511,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     else:
       # CRZ_AVAILABLE represents adaptive-cruise availability, not the main switch.
       self.cruise_available = cp.vl["CRZ_CTRL"]["CRZ_AVAILABLE"] == 1
-      self.cruise_enabled = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1
+      if self.CP.openpilotLongitudinalControl:
+        self.update_turn_hold(cp, ret)
+      self.cruise_enabled = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1 or self.turn_hold
       if self.CP.openpilotLongitudinalControl:
         # DISTANCE_SETTING counts down from the dash's four bars
         distance_setting = int(cp.vl["CRZ_CTRL"]["DISTANCE_SETTING"])

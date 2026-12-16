@@ -135,6 +135,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.radar_teardown = radar_teardown(CP)
     self.radar_race = radar_race(CP)
     self.race_white_requested = False
+    self.turn_hold_orphan_frames = 0
+    self.turn_hold_res_frames = 0
     self.g46l = bool(CP.flags & MazdaFlags.G46L_RADAR)
     self.radar_counter = 0
     self.radar_session = RadarSessionManager()
@@ -221,6 +223,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     if self.angle_sender is not None:
       apply_torque = 0
 
+    self.turn_hold_orphan_frames = self.turn_hold_orphan_frames + 1 if CS.turn_hold_orphan else 0
+
     # Under the radar teardown, do not cancel a stock MRCC engagement while the stock radar still owns the bus.
     stock_mrcc_owns_cruise = self.radar_teardown and not CS.radar_was_silenced
     # Under the race a disengage of openpilot's own (a fault, a lockout) does not cancel while the cruise
@@ -240,8 +244,12 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # RES releases the standstill hold, which stock MRCC owns under stock longitudinal and the radar
       # race (there the panda keeps the radar's command while it holds). Under the radar teardown the
       # hold is released in-protocol and ICBM owns CRZ_BTNS.
-      if CC.cruiseControl.resume and not self.radar_teardown and self.frame % 5 == 0:
+      resume = CC.cruiseControl.resume or self.turn_hold_resume(CC, CS)
+      if resume and not self.radar_teardown and self.frame % 5 == 0:
         can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.RESUME))
+      # The PCM still in cruise after a tight-turn hold, with no radar behind it: the panda's CRZ_ENDED did not take
+      elif self.turn_hold_orphan_frames >= CANCEL_SETTLE_FRAMES and self.frame % 10 == 0:
+        can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.CANCEL))
 
     can_sends.extend(self.update_mrcc_cleanup(CC, CC_SP, CS, self.handback_active))
     can_sends.extend(self.update_camera_tja(CC, CS))
@@ -272,7 +280,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
     # the wheel's press pattern owns the counter stream until release.
     icbm_suppress = (CC.cruiseControl.cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
-                     self.mrcc_undo_pending or CS.tja_button == 1)
+                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.turn_hold or CS.turn_hold_orphan)
     if not icbm_suppress:
       can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame, self.last_button_frame))
 
@@ -291,6 +299,14 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     self.frame += 1
     return new_actuators, can_sends
+
+  def turn_hold_resume(self, CC, CS) -> bool:
+    """RES for the radar that cancelled its cruise in a tight turn (mazda_race.h): once the wheel is back and the
+    radar takes a set, a 0.2 s press each second. Not at a standstill, where RES is the driver's launch."""
+    ready = CS.turn_hold and CC.enabled and CS.radar_set_allowed and not CS.out.standstill and \
+            abs(CS.out.steeringAngleDeg) < CarControllerParams.TURN_HOLD_RES_ANGLE
+    self.turn_hold_res_frames = self.turn_hold_res_frames + 1 if ready else 0
+    return ready and (self.turn_hold_res_frames - 1) % 100 < 20
 
   def update_hud(self, CC, CC_SP, CS):
     """The alert frame at 2 Hz, mirroring the camera's own HUD state.

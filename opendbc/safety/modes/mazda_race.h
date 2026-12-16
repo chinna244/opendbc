@@ -97,7 +97,113 @@ static bool mazda_radar_frame_acc_only(const CANPacket_t *stock) {
          ((stock->data[6] & 0xA0U) == 0U);       // bits 53, 55 (52 STOPPING_2, 54 RESUME_UNLATCHING)
 }
 
-static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+// The tight-turn hold. The radar cancels its own cruise about 0.2 s after the wheel passes 380 deg (8 of 8 engaged turns
+// past 390 deg, 2026-12-14 to 12-16: CRZ_INFO ACC_ACTIVE 1->0 with CRZ_ENDED, CRZ_CTRL HANDS_OFF_STEERING), with no
+// brake and no button. The PCM leaves cruise only on the frame after that one, which repeats our counter. So the race goes
+// on from the radar's frame with ACC_ACTIVE and SET_ALLOWED set and the cruise-ending flags clear, until the radar is
+// back, the driver brakes or cancels, the PCM leaves cruise, controls drop or MAZDA_TURN_HOLD_US is up. It needs
+// the angle EPS's checks, which read the wheel angle.
+// The radar's CRZ_ENDED lasts 0.1 s. A hold that ends later would leave the PCM in cruise on a radar that commands nothing,
+// so the race then sends CRZ_ENDED itself until the PCM is out (MAZDA_TURN_HOLD_END_US at most).
+#define MAZDA_TURN_HOLD_ANGLE 3600            // 0.1 deg
+#define MAZDA_TURN_HOLD_SPEED 5000            // 5 m/s, in safety.vehicle_speed's mm/s; the cancels came at 0.4 to 2.5 m/s
+#define MAZDA_TURN_HOLD_US 8000000U
+#define MAZDA_TURN_HOLD_END_US 1000000U
+#define MAZDA_TURN_HOLD_BTN_US 500000U        // a press this recent is the driver's cancel
+#define MAZDA_TURN_HOLD_OP_US 200000U         // there is no radar command to hand back to
+#define MAZDA_TURN_HOLD_MEAS_US 100000U
+
+static void mazda_turn_hold_end(void) {
+  if (safety.mazda_turn_hold) {
+    safety.mazda_turn_hold = false;
+    safety.mazda_turn_hold_ending = safety.mazda_pcm_acc_active;
+    safety.mazda_turn_hold_ts = safety_ts;
+  }
+}
+
+static bool mazda_turn_hold_may_start(void) {
+  const int angle = safety.angle_meas.values[0];
+  const bool turned = safety.mazda_angle_meas_seen && (safety_get_ts_elapsed(safety_ts, safety.mazda_angle_meas_ts) < MAZDA_TURN_HOLD_MEAS_US) &&
+                      ((angle >= MAZDA_TURN_HOLD_ANGLE) || (angle <= -MAZDA_TURN_HOLD_ANGLE));
+  const bool driver_off = safety.brake_pressed || (safety.mazda_cruise_off_btn_seen &&
+                          (safety_get_ts_elapsed(safety_ts, safety.mazda_cruise_off_btn_ts) < MAZDA_TURN_HOLD_BTN_US));
+  return safety_setup.mazda_angle && safety.controls_allowed && safety.mazda_pcm_acc_active && turned && !driver_off &&
+         (safety.vehicle_speed.max < MAZDA_TURN_HOLD_SPEED);
+}
+
+static void mazda_turn_hold_rx(const CANPacket_t *msg) {
+  // stopped, the hold lasts as the race's own hand-back does, until the driver or a drop of controls ends it
+  if (safety.mazda_turn_hold && !safety.vehicle_moving) {
+    safety.mazda_turn_hold_ts = safety_ts;
+  }
+  // controls are dropped by the checks that follow the rx hook, so this sees it on the next frame
+  if (!safety.controls_allowed || safety.brake_pressed ||
+      (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_hold_ts) >= MAZDA_TURN_HOLD_US)) {
+    mazda_turn_hold_end();
+  }
+  if (safety.mazda_turn_hold_ending && (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_hold_ts) >= MAZDA_TURN_HOLD_END_US)) {
+    safety.mazda_turn_hold_ending = false;
+  }
+
+  if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+    // CAN_OFF, CANCEL, MODE_Y, MODE_X
+    if (((msg->data[0] & 0x03U) != 0U) || ((msg->data[1] & 0x60U) != 0U)) {
+      safety.mazda_cruise_off_btn_seen = true;
+      safety.mazda_cruise_off_btn_ts = safety_ts;
+      mazda_turn_hold_end();
+    }
+  }
+  if (msg_matches(msg, MAZDA_PEDALS, MAZDA_MAIN)) {
+    safety.mazda_pcm_acc_active = GET_BIT(msg, 3U);
+    if (!safety.mazda_pcm_acc_active) {
+      safety.mazda_turn_hold = false;
+      safety.mazda_turn_hold_ending = false;
+    }
+  }
+  if (msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN)) {
+    const bool active = GET_BIT(msg, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
+    if (active) {
+      safety.mazda_turn_hold = false;
+      safety.mazda_turn_hold_ending = false;
+    } else if (safety.mazda_radar_acc_active && mazda_turn_hold_may_start()) {
+      safety.mazda_turn_hold = true;
+      safety.mazda_turn_hold_unconfirmed = true;
+      safety.mazda_turn_hold_ending = false;
+      safety.mazda_turn_hold_ts = safety_ts;
+    } else {
+      // the radar stays off
+    }
+    safety.mazda_radar_acc_active = active;
+  }
+  if (msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN) && safety.mazda_turn_hold && safety.mazda_turn_hold_unconfirmed) {
+    safety.mazda_turn_hold_unconfirmed = false;
+    if (!GET_BIT(msg, MAZDA_CRZ_CTRL_HANDS_OFF_BIT)) {
+      mazda_turn_hold_end();
+    }
+  }
+}
+
+// The radar's frame as the race reads it: in a hold, the same frame with the radar still in cruise.
+static CANPacket_t mazda_turn_hold_frame(const CANPacket_t *stock) {
+  CANPacket_t frame = *stock;
+  if (safety.mazda_turn_hold) {
+    frame.data[4] = (uint8_t)((frame.data[4] & 0xE7U) | 0x06U);  // 33 and 34 set, 35 and 36 clear
+  }
+  return frame;
+}
+
+// The radar's frame with the next counter and CRZ_ENDED: takes the PCM out of cruise.
+static void mazda_turn_hold_end_frame(const CANPacket_t *stock, CANPacket_t *out) {
+  *out = *stock;
+  out->returned = 0U;
+  out->rejected = 0U;
+  out->data[4] = (uint8_t)((stock->data[4] & 0xFDU) | 0x10U);
+  out->data[6] = (uint8_t)((stock->data[6] & 0xF0U) | ((mazda_get_counter(stock) + 1U) & 0x0FU));
+  out->data[7] = (uint8_t)(((uint32_t)stock->data[7] + (uint32_t)mazda_crz_info_checksum(out->data) -
+                            (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
+}
+
+static bool mazda_race_build_from(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
   const bool radar_active = GET_BIT(stock, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
   const int op_accel = mazda_crz_info_accel(op);
   const bool op_valid = (op->addr == MAZDA_CRZ_INFO) && (GET_LEN(op) == 8U) && (GET_LEN(stock) == 8U) &&
@@ -174,6 +280,31 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
                               (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
   }
   return race;
+}
+
+static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+  const bool radar_info = (stock->addr == MAZDA_CRZ_INFO) && (GET_LEN(stock) == 8U) && !GET_BIT(stock, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
+  const bool quiet = safety.mazda_turn_hold && (op_age_us >= MAZDA_TURN_HOLD_OP_US);
+  bool built = false;
+  // an emergency is the radar's frame as it is: only the cruise-ending bits 35 and 36 may be the cancel's
+  CANPacket_t cruise_only = *stock;
+  cruise_only.data[4] = (uint8_t)((cruise_only.data[4] & 0xE7U) | 0x06U);
+  const bool emergency = !mazda_radar_frame_acc_only(&cruise_only);
+  if (emergency) {
+    built = mazda_race_build_from(stock, op, op_age_us, out);
+  } else if (radar_info && (safety.mazda_turn_hold_ending || quiet || (safety.mazda_turn_hold && !mazda_race_allowed()))) {
+    mazda_turn_hold_end_frame(stock, out);
+    built = true;
+  } else {
+    const CANPacket_t frame = mazda_turn_hold_frame(stock);
+    built = mazda_race_build_from(&frame, op, op_age_us, out);
+    if (built) {
+      // moved from the radar's own sum, as in mazda_race_build_from
+      out->data[7] = (uint8_t)(((uint32_t)out->data[7] + (uint32_t)mazda_crz_info_checksum(frame.data) -
+                                (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
+    }
+  }
+  return built;
 }
 
 // The PX2G reads CRZ_INFO every 20 ms, on the tick of its 1 ms timer that ends a main-loop wait.
