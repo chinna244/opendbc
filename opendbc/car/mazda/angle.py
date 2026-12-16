@@ -192,14 +192,20 @@ ANGLE_MODEL_PLATFORM = "MAZDA_CX5_2022"
 #   lagd, which would learn it, cannot here (it needs 80 km/h and an NCC of 0.95). Replayed in closed loop on the low-speed
 #   turn set, the target sent 0.15 s earlier cuts the time over 1.5 deg off from 28-31 % to 19-27 %; 0.25 s starts to
 #   overshoot. Tesla's is a fixed 0.1 s and lagd learns the rest; here lagd cannot, so the constant holds the whole of it.
-# AngleFeedback.steer_actuator_delay reports it once the IDENT page names the listed pair, carStateSP carries it and lagd
-# starts from it (openpilot sunnypilot/livedelay); AngleFeedback.plan_lead False (CP_SP ANGLE_NO_PLAN_LEAD, param
-# MazdaEpsAnglePlanLead off) reports the loop delay alone, for an A/B on the car. (The 0.70 s band above 45 km/h, off by
-# default, is sunnypilot's livedelay/firmware_lag.py PLAN_LEAD_HIGH_*, on PLAN_LEAD_FIRMWARES.)
+# Those two hold for v4. v5.1 has its own, measured whole: lagd's estimator replayed on its first four drives (MIN_VEGO
+# lowered to 30 km/h) gives 0.377 s desired to achieved (113 windows at NCC 0.95, sd 0.05; 0.38 at 30-70 km/h, 0.33
+# above), 0.2 s quicker than the third drive's, so V51_STEER_ACTUATOR_DELAY is that minus lagd's 0.2 s, with no plan lead.
+# AngleFeedback.steer_actuator_delay reports the firmware's (FIRMWARE_DELAYS) once the IDENT page names a listed pair,
+# carStateSP carries it and lagd starts from it (openpilot sunnypilot/livedelay); CarParams carry the longest. On v4,
+# AngleFeedback.plan_lead False (CP_SP ANGLE_NO_PLAN_LEAD, param MazdaEpsAnglePlanLead off) reports the loop delay alone,
+# for an A/B on the car. (The 0.70 s band above 45 km/h, off by default, is sunnypilot's livedelay/firmware_lag.py
+# PLAN_LEAD_HIGH_*, on PLAN_LEAD_FIRMWARES: v4 only, v5.1 is no slower at speed.)
 PLAN_LEAD_S = 0.15
 LOOP_DELAY = 0.25
 STEER_ACTUATOR_DELAY = LOOP_DELAY + PLAN_LEAD_S
-PLAN_LEAD_FIRMWARES: frozenset[tuple[int, int]] = frozenset(FIRMWARES)
+V51_STEER_ACTUATOR_DELAY = 0.18
+FIRMWARE_DELAYS = {(BUILD_ID, CAL_ID): V51_STEER_ACTUATOR_DELAY, (BUILD_V4, CAL_ID_V4): STEER_ACTUATOR_DELAY}
+PLAN_LEAD_FIRMWARES: frozenset[tuple[int, int]] = frozenset({(BUILD_V4, CAL_ID_V4)})
 
 # The 0x6B3 page cadence (spec27 PAGE_SEQ; the run's counter-0 frames are IDENT, then the cycle from its start; one 0x6B3
 # every FB_FRAME_S): LOOP / MOTOR / LAW twice a cycle, SPEED and IDENT once. No TBAR page: one is a protocol error.
@@ -482,8 +488,8 @@ class AngleFeedback:
     self.seeds: int | None = None     # SEEDS (page LAW): the engage-seed routine's writes, for logs
     self.at_limit_frames = 0         # 0x6B3 in a row with AT_LIMIT
     self.offset_sum, self.offset_n, self.offset_done = 0., 0, False   # THETA - 0x082 after the latch (offset_check)
-    # openpilot is told STEER_ACTUATOR_DELAY (the loop delay plus PLAN_LEAD_S); False: LOOP_DELAY alone (CP_SP
-    # ANGLE_NO_PLAN_LEAD, set by carstate), for an A/B on the car
+    # on a PLAN_LEAD_FIRMWARES EPS openpilot is told STEER_ACTUATOR_DELAY (the loop delay plus PLAN_LEAD_S); False:
+    # LOOP_DELAY alone (CP_SP ANGLE_NO_PLAN_LEAD, set by carstate), for an A/B on the car. Other firmwares ignore it
     self.plan_lead = True
 
   def add_frame(self, addr: int, dat: bytes, t_ns: int | None = None) -> None:
@@ -625,11 +631,14 @@ class AngleFeedback:
 
   @property
   def steer_actuator_delay(self) -> float | None:
-    """The steering delay to tell openpilot (STEER_ACTUATOR_DELAY, or LOOP_DELAY without the plan lead), or None: before an
-    IDENT page names the listed pair, or after anything that refuses DRIVE for good. None leaves CarParams' value in force."""
+    """The steering delay to tell openpilot (the firmware's FIRMWARE_DELAYS; on a plan-lead firmware LOOP_DELAY without the
+    plan lead), or None: before an IDENT page names a listed pair, or after anything that refuses DRIVE for good. None
+    leaves CarParams' value in force."""
     if self.firmware is None or self.permanent_fault:
       return None
-    return STEER_ACTUATOR_DELAY if self.plan_lead else LOOP_DELAY
+    if self.firmware in PLAN_LEAD_FIRMWARES and not self.plan_lead:
+      return LOOP_DELAY
+    return FIRMWARE_DELAYS[self.firmware]
 
   @property
   def eps_ready(self) -> bool:

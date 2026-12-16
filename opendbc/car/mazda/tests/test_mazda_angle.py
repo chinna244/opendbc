@@ -1084,7 +1084,8 @@ class TestRevision24:
     assert angle.LAYOUT_BUILDS == {5: 0x13, 4: 0x11}
     assert (angle.BUILD_ID, angle.CAL_ID) == (0x13, 0xFA90) and (angle.BUILD_V4, angle.CAL_ID_V4) == (0x11, 0x13B7)
     assert (0x12, 0x13B7) not in angle.FIRMWARES and (0x12, 0xFA90) not in angle.FIRMWARES
-    assert angle.PLAN_LEAD_FIRMWARES == frozenset(angle.FIRMWARES)
+    assert angle.PLAN_LEAD_FIRMWARES == {(angle.BUILD_V4, angle.CAL_ID_V4)}
+    assert set(angle.FIRMWARE_DELAYS) == set(angle.FIRMWARES)
 
   def test_pair_matches_the_panda(self):
     # mazda_angle.h's pair is the same, one named constant each
@@ -1276,8 +1277,9 @@ class TestRevision24:
 
 
 class TestFirmwareDelay:
-  """The steering delay openpilot is told: STEER_ACTUATOR_DELAY (the EPS loop and the plan lead) once the IDENT page names
-  the listed pair, LOOP_DELAY with the plan lead off; CarParams carry STEER_ACTUATOR_DELAY from the start."""
+  """The steering delay openpilot is told once the IDENT page names a listed pair: the firmware's own (v5.1 0.18 s, measured
+  whole; v4 STEER_ACTUATOR_DELAY, the EPS loop and the plan lead, LOOP_DELAY with the plan lead off). CarParams carry the
+  longest, STEER_ACTUATOR_DELAY, from the start."""
 
   def test_values(self):
     # the loop's 0.25 s (r8q's tracking words) and the lead: told 0.40 s, 0.60 with lagd's 0.2 (the high-speed band, off
@@ -1285,14 +1287,28 @@ class TestFirmwareDelay:
     assert angle.LOOP_DELAY == 0.25 and angle.PLAN_LEAD_S == 0.15
     assert angle.STEER_ACTUATOR_DELAY == pytest.approx(0.40)
     assert _get_params([ANGLE_FW]).steerActuatorDelay == pytest.approx(angle.STEER_ACTUATOR_DELAY)
+    # v5.1: lagd's 0.377 s on its first four drives, less lagd's 0.2 s; CarParams keep the longest
+    assert angle.V51_STEER_ACTUATOR_DELAY == pytest.approx(0.18)
+    assert angle.FIRMWARE_DELAYS == {(0x13, 0xFA90): pytest.approx(0.18), (0x11, 0x13B7): pytest.approx(0.40)}
+    assert angle.STEER_ACTUATOR_DELAY == max(angle.FIRMWARE_DELAYS.values())
+
+  @staticmethod
+  def _v4_fb(lead=True):
+    fb = AngleFeedback()
+    fb.plan_lead = lead
+    _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=0x11, layout=4, payload=[0x11, *angle.CAL_ID_V4.to_bytes(2, "big")])),
+               (angle.FB_FAST_ADDR, fast(0))])
+    return fb
 
   def test_plan_lead_switch(self):
-    # the A/B switch (CP_SP ANGLE_NO_PLAN_LEAD): off, openpilot is told the loop delay alone, as before 2026-12-10
+    # the A/B switch (CP_SP ANGLE_NO_PLAN_LEAD): off, a v4 is told the loop delay alone, as before 2026-12-10; v5.1 has
+    # no plan lead and ignores it
     for lead in (True, False):
+      assert self._v4_fb(lead).steer_actuator_delay == pytest.approx(angle.STEER_ACTUATOR_DELAY if lead else angle.LOOP_DELAY)
       fb = _ready_fb()
       fb.plan_lead = lead
       _feed(fb, [(angle.FB_SLOW_ADDR, slow(3)), (angle.FB_FAST_ADDR, fast(3))])
-      assert fb.steer_actuator_delay == pytest.approx(angle.STEER_ACTUATOR_DELAY if lead else angle.LOOP_DELAY)
+      assert fb.steer_actuator_delay == pytest.approx(angle.V51_STEER_ACTUATOR_DELAY)
 
   def test_unknown_until_ident(self):
     fb = AngleFeedback()
@@ -1306,13 +1322,14 @@ class TestFirmwareDelay:
   def test_reported_firmware(self):
     fb = _ready_fb()
     _feed(fb, [(angle.FB_SLOW_ADDR, slow(3)), (angle.FB_FAST_ADDR, fast(3))])
-    assert fb.ready and fb.firmware == (angle.BUILD_ID, angle.CAL_ID) and fb.steer_actuator_delay == pytest.approx(0.40)
+    assert fb.ready and fb.firmware == (angle.BUILD_ID, angle.CAL_ID) and fb.steer_actuator_delay == pytest.approx(0.18)
+    assert self._v4_fb().firmware == (0x11, angle.CAL_ID_V4) and self._v4_fb().steer_actuator_delay == pytest.approx(0.40)
 
   def test_refused_firmware_has_no_delay(self):
     # an unknown CAL_ID or BUILD, or the EPS refusing its own block: never DRIVE, and no number either
     fb = _ready_fb()
     _feed(fb, [(angle.FB_SLOW_ADDR, slow(3)), (angle.FB_FAST_ADDR, fast(3))])
-    assert fb.steer_actuator_delay == pytest.approx(0.40)
+    assert fb.steer_actuator_delay == pytest.approx(0.18)
     _feed(fb, [(angle.FB_SLOW_ADDR, slow(4, payload=[angle.BUILD_ID, *(0xA07B).to_bytes(2, "big")])), (angle.FB_FAST_ADDR, fast(4))])
     assert fb.permanent_fault and fb.steer_actuator_delay is None
     fb = _ready_fb()
@@ -1332,7 +1349,7 @@ class TestFirmwareDelay:
     ev = [x for x in logs if isinstance(x, dict) and x.get("event") == "mazdaAngleEpsFirmware"]
     # one IDENT page after another with the same pair: logged once
     assert [(x["build"], x["cal_id"], x["cal"], x["loop_delay"]) for x in ev] == [(0x13, 0xFA90, "cal_target_r9c", 0.25)]
-    assert ev[0]["steer_actuator_delay"] == pytest.approx(0.40) and ev[0]["plan_lead"] is True
+    assert ev[0]["steer_actuator_delay"] == pytest.approx(0.18) and ev[0]["plan_lead"] is True
     assert all(x["car_params_delay"] == angle.STEER_ACTUATOR_DELAY for x in ev)
 
 
@@ -1346,7 +1363,7 @@ class TestThinFeedback:
     for c in (1, 2, 3, 4, 5, 6, 7, 8):
       _feed(fb, [(angle.FB_FAST_ADDR, fast(c))])
     assert fb.ready and fb.cause == angle.Cause.NONE
-    assert fb.steer_actuator_delay == pytest.approx(angle.LOOP_DELAY + angle.PLAN_LEAD_S)
+    assert fb.steer_actuator_delay == pytest.approx(angle.V51_STEER_ACTUATOR_DELAY)
 
   @pytest.mark.parametrize("reason", [Reason.TRACK_FAULT, Reason.JUMP, Reason.SLEW])
   def test_a_latched_fault_holds(self, reason):
