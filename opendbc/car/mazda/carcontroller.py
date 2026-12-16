@@ -506,7 +506,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     return can_sends
 
   def update_longitudinal(self, CC, CC_SP, CS):
-    """openpilot's request for the panda's race slot (mazda.h, mazda_race_build).
+    """openpilot's request for the panda's race slot (mazda_race.h, mazda_race_build).
 
     Sent only while the radar is controlling and openpilot longitudinal is active: otherwise the
     request ages out in the panda within three radar frames and the radar's own command goes
@@ -523,7 +523,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     press instead swapped its command on every flicker of the pedal (route 7c735af5fce56485/00000260
     t+320.9). So through an override the request is the plan's, as the radar's is, but braking no
     harder than the radar's and not at all while it does not brake, as the panda enforces
-    (mazda.h, mazda_race_build): stock's envelope on any PCM.
+    (mazda_race.h, mazda_race_build): stock's envelope on any PCM.
     """
     long_active = CC.enabled and CS.radar_acc_active  # engaged, through a gas override too
     accel_req = CC.actuators.accel

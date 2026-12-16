@@ -13,13 +13,15 @@ from opendbc.safety.tests.common import CANPackerSafety, make_msg
 
 RACE = MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.EPS_HW
 DEBOUNCE = CarControllerParams.MAIN_OFF_DEBOUNCE_SAMPLES
-# safety params no longer read, which a new flag must not take: an older car side may still send them
-RETIRED_PARAMS = (4,)
+# safety params no longer read, which a new flag must not take: an older car side may still send them. 4: the legacy
+# EPS bit; 16: PCM_HOLD (the race holds on every PCM now); 32: the bench race calibration
+RETIRED_PCM_HOLD = 16
+RETIRED_PARAMS = (4, RETIRED_PCM_HOLD, 32)
 
 
 class TestMazdaSafetyParams(unittest.TestCase):
   def test_flags_match_the_safety_model(self):
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modes", "mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modes", "mazda_common.h")) as f:
       defines = {m[1]: int(m[2]) for m in re.finditer(r"#define MAZDA_PARAM_(\w+) (\d+)U", f.read()) if not m[1].startswith("SP_")}
     self.assertEqual({f.name: f.value for f in MazdaSafetyFlags}, defines)
     values = list(defines.values()) + list(RETIRED_PARAMS)
@@ -155,9 +157,9 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
 
   def test_stock_passthrough(self):
     # one sender per address, the Tesla test_stock_lkas_passthrough shape: the camera owns
-    # 0x243/0x440 whenever openpilot is not steering (stock lane keep, TJA/CTS and dash LDW
-    # stay live); steering hands them to openpilot. The fwd hook forwards the camera copy
-    # exactly while the tx hook vetoes ours, and vice versa. Under MADS lateral is its own
+    # 0x243/0x440 whenever openpilot is not steering (stock lane keep and dash LDW stay live; with
+    # the radar live TJA/CTS cannot arm, see mazda_fwd_clear); steering hands them to openpilot. The
+    # fwd hook forwards the camera copy exactly while the tx hook vetoes ours, and vice versa. Under MADS lateral is its own
     # axis, so cruise alone leaves the camera in charge; with MADS off lateral follows cruise
     for mads in (False, True):
       self.safety.set_mads_params(mads, False, False)
@@ -188,12 +190,15 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
             self.assertEqual(0, self.safety.safety_fwd_hook(2, addr), state)
     self.safety.set_mads_params(False, False, False)
 
-  def _cam_tja_press(self, ctr=5, **overrides):
+  def _tja_values(self, ctr=5, **overrides):
     # the wheel's idle pattern with the TJA bit: 00 09 ff Cx 00 00 00 00
     values = {"TJA_BUTTON": 1, "DISTANCE_LESS_INV": 1, "BIT1": 1, "BIT2": 1, "BIT3": 1, "CAN_OFF_INV": 1, "RES_INV": 1,
               "SET_P_INV": 1, "SET_M_INV": 1, "DISTANCE_MORE_INV": 1, "MODE_X_INV": 1, "MODE_Y_INV": 1, "CTR": ctr}
     values.update(overrides)
-    return self.packer.make_can_msg_safety("CRZ_BTNS", 2, values)
+    return values
+
+  def _cam_tja_press(self, ctr=5, **overrides):
+    return self.packer.make_can_msg_safety("CRZ_BTNS", 2, self._tja_values(ctr, **overrides))
 
   def test_no_button_reaches_the_camera(self):
     # openpilot never writes CRZ_BTNS on the camera bus: the TJA press there switches the
@@ -216,6 +221,53 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
       self.assertFalse(self._tx(self._button_msg(tja=True, resume=True)))
       self.assertFalse(self._tx(self._button_msg(tja=True, cancel=True)))
       self.assertEqual(controls_allowed, self._tx(self._button_msg(resume=True)))
+
+  # The camera's copy of CRZ_BTNS goes out without the TJA press while the radar is live (mazda_fwd_clear).
+  @property
+  def camera_gets_tja_press(self):
+    return bool(self.SAFETY_PARAM & MazdaSafetyFlags.LONG)
+
+  def test_the_camera_never_sees_a_tja_press_with_the_radar_live(self):
+    # the camera arms its own TJA/CTS on this press and then steers against openpilot; the car side keeps the press
+    for ctr in (0, 15):
+      for other in ({}, {"RES": 1, "RES_INV": 0}, {"CAN_OFF": 1, "CAN_OFF_INV": 0}, {"MODE_Y": 1, "MODE_Y_INV": 0}):
+        press = self.packer.make_can_msg_safety("CRZ_BTNS", 0, self._tja_values(ctr) | other)
+        released = self.packer.make_can_msg_safety("CRZ_BTNS", 0, self._tja_values(ctr, TJA_BUTTON=0) | other)
+        sent = press if self.camera_gets_tja_press else released
+        self.assertEqual(bytes(sent[0].data[0:8]), fwd_rewrite(self.safety, press), f"{ctr=} {other=}")
+        self.assertEqual(bytes(released[0].data[0:8]), fwd_rewrite(self.safety, released), f"{ctr=} {other=}")
+
+  def test_the_press_on_route_281(self):
+    # the driver's TJA press that armed the camera on route 7c735af5fce56485/00000281 (t 12.13), then the idle frame
+    press, idle = bytes.fromhex("0009ffcc00000000"), bytes.fromhex("0001ffd400000000")
+    self.assertEqual(press if self.camera_gets_tja_press else bytes.fromhex("0001ffcc00000000"),
+                     fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.assertEqual(idle, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, idle)))
+
+  def test_fwd_clear_changes_no_other_frame(self):
+    # the rule keys on the address and the bus alone: the same bytes anywhere else go out as received
+    dat = bytes.fromhex("ffffffffffffffff")
+    for bus, addr in ((1, 0x09d), (2, 0x09d), (0, 0x09c), (0, 0x09e), (0, 0x19d), (0, 0x49d), (0, 0x243), (0, 0x21b)):
+      self.assertEqual(dat, fwd_rewrite(self.safety, make_msg(bus, addr, 8, dat)), f"{bus=} {addr=:#x}")
+
+  def test_no_clear_under_a_relay_malfunction(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.set_relay_malfunction(True)
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.setUp()
+
+  def test_copies_that_clear_differently_clear_nothing(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.safety_b.setup.mazda_longitudinal = not self.safety.safety_a.setup.mazda_longitudinal
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.assertTrue(self.safety.safety_redundancy_fault)
+    self.setUp()
+
+  def test_no_clear_in_a_mode_without_the_hook(self):
+    press = bytes.fromhex("0009ffcc00000000")
+    self.safety.set_safety_hooks(CarParams.SafetyModel.noOutput, 0)
+    self.assertEqual(press, fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, press)))
+    self.setUp()
 
 
 class TestMazdaEpsSafety(TestMazdaSafety):
@@ -368,6 +420,13 @@ def radar_emergency_msg(packer, bits, checksum=crz_info_checksum, **kwargs):
   return make_msg(0, 0x21b, 8, bytes(dat))
 
 
+def fwd_rewrite(safety, msg):
+  out = libsafety_py.ffi.new('CANPacket_t *')
+  out[0] = msg[0]
+  safety.safety_fwd_rewrite(out)
+  return bytes(out[0].data[0:8])
+
+
 def race_build(safety, stock, op, age_us=0, build="safety_race_build"):
   out = libsafety_py.ffi.new('CANPacket_t *')
   built = getattr(safety, build)(stock, op, age_us, out)
@@ -405,8 +464,13 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     slot = self.safety.safety_race_slot()
     self.assertNotEqual(libsafety_py.ffi.NULL, slot)
     self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    # Denso PCMs check every frame: no hold, no probe
-    self.assertEqual((0, False), (slot.period_us, slot.probe))
+    # every PCM gets the bus hold, timed from 0xFD
+    self.assertEqual((20000, 0xfd), (slot.period_us, slot.beacon_addr))
+    # an extended ID whose base beats 0x21B and that no Mazda ECU accepts
+    self.assertEqual(0x21a, slot.hold_addr >> 18)
+    self.assertLess(slot.hold_addr, 1 << 29)
+    # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
+    self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
 
   # ---- the dash lead (mazda_shadow_build)
 
@@ -457,11 +521,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertTrue(self._shadow(0, 2, age_us=249_999)[0])
     self.assertFalse(self._shadow(0, 2, age_us=250_000)[0])
 
-  def test_no_copy_in_probe_mode_or_on_a_relay_fault(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self._engage()
-    self.assertFalse(self._shadow(0, 2)[0])
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE)
+  def test_no_copy_on_a_relay_fault(self):
     self._engage()
     self.safety.set_relay_malfunction(True)
     self.assertFalse(self._shadow(0, 2)[0])
@@ -474,6 +534,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
                               ("stock_addr", self._radar(), make_msg(0, 0x21c, 8, op), False),
                               ("op_addr", make_msg(0, 0x21c, 8, stock), self._accel_msg(0.), False),
                               ("op_distance", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(7), False),
+                              ("op_distance_6", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(6), False),
                               ("stock_len", make_msg(0, 0x21c, 7, stock[:7]), make_msg(0, 0x21c, 8, op), False),
                               ("op_len", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 7, op[:7]), False)):
       with self.subTest(case=name):
@@ -516,16 +577,12 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual([4], [i for i in range(8) if stock[i] != out[i]])
     self.assertEqual(0x20, stock[4] ^ out[4])
 
-  def test_no_white_wheel_unless_asked_fresh_and_not_probing(self):
+  def test_no_white_wheel_unless_asked_and_fresh(self):
     self.safety.set_mads_params(True, False, False)
     self.safety.set_controls_allowed_lateral(True)
     self.assertFalse(self._white_shadow(white=False)[0])
     self.assertTrue(self._white_shadow(age_us=249_999)[0])
     self.assertFalse(self._white_shadow(age_us=250_000)[0])
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self.safety.set_mads_params(True, False, False)
-    self.safety.set_controls_allowed_lateral(True)
-    self.assertFalse(self._white_shadow()[0])
 
   def test_white_wheel_and_lead_together(self):
     self._engage()
@@ -555,21 +612,37 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_copies_that_build_differently_send_nothing(self):
     self._engage()
-    self.safety.safety_b.setup.mazda_race_probe = True
+    self.safety.safety_b.state.controls_allowed = False
     self.assertFalse(self._shadow(0, 2)[0])
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()
 
-  def test_hold_slot_holds_the_bus(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.PCM_HOLD)
+  def test_retired_hold_bit_changes_nothing(self):
     slot = self.safety.safety_race_slot()
-    self.assertEqual((0x21b, 0, 0, 60000), (slot.addr, slot.bus, slot.delay_us, slot.max_age_us))
-    self.assertEqual((20000, 0xfd, False), (slot.period_us, slot.beacon_addr, slot.probe))
-    # an extended ID whose base beats 0x21B and that no Mazda ECU accepts
-    self.assertEqual(0x21a, slot.hold_addr >> 18)
-    self.assertLess(slot.hold_addr, 1 << 29)
-    # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
-    self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | RETIRED_PCM_HOLD)
+    self.assertEqual(slot, self.safety.safety_race_slot())
+
+  def test_hold_slots_are_checked(self):
+    # the panda sends hold frames without the tx hook, so the core offers a slot only if they are extended, lose to the
+    # beacon and beat the sender (safety.h race_slot_checked)
+    ffi = libsafety_py.ffi
+    slot = self.safety.safety_race_slot()
+    self.assertNotEqual(ffi.NULL, slot)
+    self.assertEqual(slot, self.safety.safety_a.setup.race_slot)
+    self.assertEqual(slot, self.safety.safety_b.setup.race_slot)
+    fields = [f for f, _ in ffi.typeof("RaceSlot").fields]
+
+    def check(**changes):
+      s = ffi.new("RaceSlot *", {f: getattr(slot, f) for f in fields} | changes)
+      return self.safety.check_race_slot(s) == s
+
+    self.assertTrue(check())
+    self.assertTrue(check(beacon_addr=0x21a))                 # the beacon wins a tie: a standard frame beats an extended one
+    self.assertFalse(check(beacon_addr=0x21b))                # the beacon could not end the hold
+    self.assertFalse(check(hold_addr=0x21b << 18))            # the sender wins a tie
+    self.assertFalse(check(hold_addr=1 << 29))                # not a CAN ID
+    self.assertTrue(check(period_us=0, hold_addr=0x21b << 18))  # no hold, nothing to check
+    self.assertEqual(ffi.NULL, self.safety.check_race_slot(ffi.NULL))
 
   def _moving(self, moving):
     self._rx(self._speed_msg(20 if moving else 0))
@@ -624,7 +697,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   # The CX-5 radar's cruise frames, one of each pattern its ACC-active frames took in drives 000001a5-a9
   # (36,000 frames): cruising, holding a stop, and the release pulse; and whether the radar holds.
-  CX5_CRUISE_FRAMES = (("01ffe230a68006c1", False), ("01ffe200868418ff", True), ("01ffe1ffe68043b6", False))
+  # the radar's logged ACC frames; the last has bit 40 set (byte 5 bit 0, unnamed in the DBC), as 1.2% of them do
+  # (device_routes/tja_cts_route_28), which the brake ECU's checksum and the race's leave out
+  CX5_CRUISE_FRAMES = (("01ffe230a68006c1", False), ("01ffe200868418ff", True), ("01ffe1ffe68043b6", False),
+                       ("01ffe224a6810fc4", False))
 
   def test_the_cx5_radars_cruise_frames_are_not_emergencies(self):
     self._engage()
@@ -719,15 +795,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         self.assertTrue(built)
         self.assertEqual(round(expected * 1024), self._accel_raw(out))
 
-  def test_an_emergency_never_races_disengaged_or_in_the_probe(self):
+  def test_an_emergency_never_races_disengaged(self):
     self._moving(True)
     self.safety.set_controls_allowed(False)
     self.assertFalse(self._build(self._emergency("full_aeb"), self._accel_msg(-1.0))[0])
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self.safety.init_tests()
-    self._moving(False)
-    self.assertTrue(self._build(self._radar(active=False), self._accel_msg(-1.0))[0])
-    self.assertFalse(self._build(self._emergency("full_aeb", active=False), self._accel_msg(-1.0))[0])
 
   def test_the_hand_back_lasts_a_second_moving_and_through_a_standstill(self):
     self._engage()
@@ -818,7 +889,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_stop_bits_only_at_a_crawl(self):
     self._engage()
-    for kph, expected in ((0, True), (2.9, True), (3.1, False), (30, False)):
+    for kph, expected in ((0, True), (2.99, True), (3.0, False), (30, False)):
       with self.subTest(kph=kph):
         self._speed(kph)
         _, out = self._build(self._radar(accel=1.9), self._accel_msg(-1.0, stopping=True))
@@ -831,8 +902,9 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
   def test_stopping_never_rides_an_accelerating_request(self):
     self._engage()
     self._speed(0)
-    _, out = self._build(self._radar(accel=1.9), self._accel_msg(0.5, stopping=True))
-    self.assertEqual((False, False, False), self._stop_bits(out))
+    for accel in (0.5, 1 / 1024):
+      _, out = self._build(self._radar(accel=1.9), self._accel_msg(accel, stopping=True))
+      self.assertEqual((False, False, False), self._stop_bits(out), accel)
     _, out = self._build(self._radar(accel=1.9), self._accel_msg(0.0, stopping=True))
     self.assertEqual((True, True, False), self._stop_bits(out))
     # and never together with the release pulse
@@ -859,6 +931,12 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
     self.assertEqual(stock[0].data[6] & 0xF0, out[6] & 0xF0)
     self.assertEqual(crz_info_checksum(out), out[7])
+    # the smallest go openpilot can ask for is a launch; no go is not, and openpilot's own bits go in
+    _, out = self._build(stock, self._accel_msg(1 / 1024))
+    self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
+    _, out = self._build(stock, self._accel_msg(0.))
+    self.assertEqual(0, self._accel_raw(out))
+    self.assertEqual((False, False, False), self._stop_bits(out))
 
   def test_the_radars_release_pulse_never_breaks_openpilots_stop(self):
     # the radar pulses when the body starts a hold it did not plan, with its own go accel: passed
@@ -966,47 +1044,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.safety.set_relay_malfunction(False)
 
   def test_copies_that_offer_different_slots_offer_none(self):
-    self.safety.safety_b.setup.mazda_pcm_hold = True
+    self.safety.safety_b.setup.race_slot = libsafety_py.ffi.NULL
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()  # clears the fault tearDown checks
-
-  # Parked race calibration (race_probe.py, MazdaSafetyFlags.RACE_PROBE): the race runs only parked with
-  # the radar's ACC off, where the PCM ignores the accel, and any in-range request may be sent there.
-  def _probe(self):
-    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
-    self.safety.init_tests()
-    self._speed(0)
-
-  def test_probe_slot(self):
-    self._probe()
-    slot = self.safety.safety_race_slot()
-    self.assertEqual((0x21b, 0, True), (slot.addr, slot.period_us, slot.probe))
-
-  def test_probe_races_only_parked_with_the_radar_off(self):
-    self._probe()
-    op = self._accel_msg(1.5)
-    built, out = self._build(self._radar(active=False, ctr=4), op)
-    self.assertTrue(built)
-    self.assertEqual(round(1.5 * 1024), self._accel_raw(out))
-    self.assertEqual(5, out[6] & 0xF)
-    # never the stop bits, even when openpilot's request carries them
-    _, out = self._build(self._radar(active=False), self._accel_msg(-1.0, stopping=True))
-    self.assertEqual((False, False, False), self._stop_bits(out))
-    for name, stock, msg, age_us in (("radar_on", self._radar(active=True), op, 0),
-                                     ("stale", self._radar(active=False), op, 60000),
-                                     ("out_of_range", self._radar(active=False), self._accel_msg(2.5), 0)):
-      with self.subTest(case=name):
-        self.assertFalse(self._build(stock, msg, age_us=age_us)[0])
-    self._moving(True)
-    self.assertFalse(self._build(self._radar(active=False), op)[0])
-
-  def test_probe_requests_need_no_engagement_parked(self):
-    self._probe()
-    self.assertTrue(self._tx(self._accel_msg(1.5)))
-    self.assertFalse(self._tx(self._accel_msg(2.5)))
-    self._moving(True)
-    self.assertFalse(self._tx(self._accel_msg(1.5)))
 
 
 class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafetyTest):
@@ -1259,6 +1300,17 @@ class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelS
     self.assertFalse(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex("0227010000000000"))))
     self.assertFalse(self._tx(common.make_msg(2, 0x764, 8, bytes.fromhex("023e800000000000"))))
 
+  def test_programming_session_at_any_speed(self):
+    # fork: the programming session silences the radar and its AEB while moving too (upstream: only at a standstill), so
+    # the first takeover of a drive needs no stop (radar_session.py moving_open)
+    programming, default, tester_present = "0210020000000000", "0210010000000000", "023e800000000000"
+    for speed in (0, self.STANDSTILL_THRESHOLD, self.STANDSTILL_THRESHOLD + 0.01, 20):
+      with self.subTest(speed=speed):
+        self._rx(self._vehicle_moving_msg(speed))
+        self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(programming))))
+        self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(default))))
+        self.assertTrue(self._tx(common.make_msg(0, 0x764, 8, bytes.fromhex(tester_present))))
+
   def test_crz_ctrl_active_gated_on_controls(self):
     for bus in (0, 2):
       self.safety.set_controls_allowed(False)
@@ -1485,24 +1537,17 @@ class TestMazdaTjaMads(MazdaTjaButtonBase):
 
 
 class TestMazdaTjaReachesCamera(MazdaTjaButtonBase):
-  """Every physical TJA press reaches the camera unmodified, cruise on or off, as before
-  2026-10-13: the camera arms its lane-keep display state (CAM_LANEINFO byte 3) on it, which is
-  what draws the dash lane lines. The camera's own TJA that a press can latch with MRCC main on is
-  pressed off by the controller (TestMazdaCameraTjaPressOff)."""
+  """Under the radar teardown every physical TJA press reaches the camera unmodified, cruise on or off: the camera arms
+  its lane-keep display state (CAM_LANEINFO byte 3) on it. With the radar live it never does (mazda_fwd_clear). The
+  camera's own TJA that a press can latch is pressed off by the controller (TestMazdaCameraTjaPressOff)."""
 
   TJA_BUTTON = True
 
   def _btns(self, tja=False, **over):
     return self.packer.make_can_msg_safety("CRZ_BTNS", 0, {"TJA_BUTTON": tja, **over})
 
-  def _fwd_copy(self, msg):
-    orig = bytes(msg[0].data[0:8])
-    clone = libsafety_py.make_CANPacket(int(msg[0].addr), int(msg[0].bus), orig)
-    self.safety.safety_fwd_modify(0, clone)
-    return orig, bytes(clone[0].data[0:8])
-
-  def test_press_forwarded_unmodified_in_every_state(self):
-    for param in (0, MazdaSafetyFlags.LONG | MazdaSafetyFlags.EPS_HW):
+  def test_press_forwarded_by_mode_in_every_state(self):
+    for param, reaches in ((MazdaSafetyFlags.LONG | MazdaSafetyFlags.EPS_HW, True), (0, False), (RACE, False)):
       for mads in (False, True):
         for acc_off, acc_active, controls in ((0, 0, False), (1, 0, False), (1, 1, True)):
           self._init(tja_button=True, param=param)
@@ -1510,9 +1555,11 @@ class TestMazdaTjaReachesCamera(MazdaTjaButtonBase):
           self.safety.safety_rx_hook(self.packer.make_can_msg_safety("PEDALS", 0, {"ACC_OFF": acc_off, "ACC_ACTIVE": acc_active}))
           self.safety.set_controls_allowed(controls)
           for over in ({}, {"SET_P": 1}, {"CTR": 9}):
-            orig, fwd = self._fwd_copy(self._btns(True, **over))
+            msg = self._btns(True, **over)
+            orig = bytes(msg[0].data[0:8])
             self.assertTrue(orig[1] & 0x08)
-            self.assertEqual(orig, fwd, f"{param=} {mads=} {acc_off=} {acc_active=} {over=}")
+            expect = orig if reaches else bytes([orig[0], orig[1] & ~0x08]) + orig[2:]
+            self.assertEqual(expect, fwd_rewrite(self.safety, msg), f"{param=} {mads=} {acc_off=} {acc_active=} {over=}")
           self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x9d))
 
   def test_the_panda_still_sees_the_press(self):

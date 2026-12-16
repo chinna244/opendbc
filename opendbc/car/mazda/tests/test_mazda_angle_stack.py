@@ -88,7 +88,7 @@ class AngleEpsCar(SimCar):
     self.speed_offset_kph = 0.   # SPD_USED - ENGINE_DATA
     self.speed_bad = False
     self.tgt_clamp = False
-    self.auth_clip = False          # layout 4: the authority table A(v) limits the output
+    self.at_limit = False          # layout 4: the authority table A(v) limits the output
     self.engine_data_lost = False   # 0x202 stops (spec22 ERRATA E4): the EPS holds its last speed
     self.held_kph = None            # the EPS's speed from the last 0x202, while it is lost
     self.lost_frames = 0
@@ -175,7 +175,7 @@ class AngleEpsCar(SimCar):
     else:
       payload = self.page_payload(page)
     b = bytes([(angle.LAYOUT_VERSION << 4) | self.ctr,
-               (page << 5) | (int(self.tgt_clamp) << 4) | (int(self.auth_clip) << 3) | self.limit_flags, 0, 0, *payload])
+               (page << 5) | (int(self.tgt_clamp) << 4) | (int(self.at_limit) << 3) | self.limit_flags, 0, 0, *payload])
     msgs.append((angle.FB_SLOW_ADDR, b + bytes([angle.fb_checksum(angle.FB_SLOW_ADDR, b)]), 0))
     if self.lose and self.ctr != angle.CTR_RESTART:
       del msgs[-2:]
@@ -360,7 +360,7 @@ def run(phases, v=20., sim=None, controlsd=False, pause=None):
                       "panda_lat": safety.get_controls_allowed(), "eps_runs": sim.runs, "eps_armed": sim.armed,
                       "sim_frame": sim.frame, "sas": cast(CarState, ci.CS).sas_deg,
                       "can_valid": cs.canValid,
-                      "lat": lat, "t_us": sim.frame * 10_000, "auth_clipped": cast(CarState, ci.CS).angle_auth_clipped,
+                      "lat": lat, "t_us": sim.frame * 10_000, "at_limit": cast(CarState, ci.CS).angle_at_limit,
                       "v_ego": cs.vEgo, "standstill": cs.standstill, "reason": sim.reason, "eps_drive": sim.drive,
                       "cause": ci.CC.angle_sender.cause, "pressed": cs.steeringPressed,
                       "fault_cause": cast(CarState, ci.CS).angle_fault_cause,
@@ -558,16 +558,16 @@ class TestAngleStack:
     assert all(r["torque"] == 0. for r in recs if r["mode"] == angle.MODE_STANDBY)
 
 
-def test_auth_clip_is_reported_not_acted_on():
-  # AUTH_CLIP held: carstate reports it after about 0.5 s, DRIVE goes on
+def test_at_limit_is_reported_not_acted_on():
+  # AT_LIMIT held: carstate reports it after about 0.3 s, DRIVE goes on
   def clip(sim, i):
-    sim.auth_clip = True
+    sim.at_limit = True
   recs = run([("engage", 300, True, lambda i: 2., None), ("clip", 100, True, lambda i: 2., clip)])
   clipped = phase(recs, "clip")
   assert all(r["mode"] == angle.MODE_DRIVE and r["ok"] for r in clipped)
-  first = next(r["i"] for r in clipped if r["auth_clipped"])
-  assert 40 <= first <= 60 and all(r["auth_clipped"] for r in clipped[first:])
-  assert not any(r["auth_clipped"] for r in phase(recs, "engage"))
+  first = next(r["i"] for r in clipped if r["at_limit"])
+  assert 20 <= first <= 35 and all(r["at_limit"] for r in clipped[first:])
+  assert not any(r["at_limit"] for r in phase(recs, "engage"))
 
 
 def test_engine_data_mismatch_blocks_drive():
@@ -1098,7 +1098,8 @@ class TestHandsOnWiring:
 
 class TestListedPairs:
   @pytest.mark.parametrize("build,cal_id", [(0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0D, 0x4DA6),
-                                            (0x0E, angle.CAL_ID), (0x0F, angle.CAL_ID), (0x10, angle.CAL_ID), (0x12, angle.CAL_ID), (0x12, 0x1598),
+                                            (0x0E, angle.CAL_ID), (0x0F, angle.CAL_ID), (0x10, angle.CAL_ID), (0x11, angle.CAL_ID), (0x12, angle.CAL_ID),
+                                            (0x10, angle.CAL_ID_V4), (0x12, angle.CAL_ID_V4), (0x14, angle.CAL_ID), (0x14, 0x1598),
                                             (angle.BUILD_ID, 0x6073), (angle.BUILD_ID, 0x1598), (angle.BUILD_ID, angle.CAL_ID ^ 1)])
   def test_wrong_or_unknown_pair_never_drives(self, build, cal_id):
     # every older firmware (no longer driven: eps_flash updates it), a newer build, the listed build with any other

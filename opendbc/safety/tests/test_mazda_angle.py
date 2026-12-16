@@ -5,7 +5,7 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-mazda.h with MAZDA_PARAM_ANGLE: the angle EPS (wire protocol M1, opendbc car/mazda/angle.py).
+mazda_angle.h, MAZDA_PARAM_ANGLE: the angle EPS (wire protocol M1, opendbc car/mazda/angle.py).
 
 0x243 carries M1 angle frames only. STANDBY must carry the wheel angle; DRIVE is checked against the
 CX-5 2022 vehicle model at speed - 1 m/s (3.6 m/s^2, 3.6 m/s^3), 250 deg/s, the EPS's 470 deg cap, and is
@@ -40,16 +40,19 @@ SPEC = os.path.abspath(os.environ.get("EPS_SPEC_DIR", os.path.join(os.path.dirna
                                                                    "../../../../zoompilot-research/eps_angle/spec25")))
 
 ANGLE = MazdaSafetyFlags.ANGLE
-TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE,
-                 MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
+TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, tm.RACE, tm.RACE | tm.RETIRED_PCM_HOLD)
 DT_US = 10000  # 100 Hz
-RATE_MAX = 25  # 0.1 deg per frame, mazda.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
-CAL_ID = angle.CAL_ID  # the listed pair's (mazda.h MAZDA_ANGLE_CAL_ID)
+RATE_MAX = 25  # 0.1 deg per frame, mazda_angle.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
+CAL_ID = angle.CAL_ID  # the listed pair's (mazda_angle.h MAZDA_ANGLE_CAL_ID)
 # every pair an earlier firmware was driven on, the void 2.8 trials' and r9a's v12 block: refused now
 OLD_PAIRS = ((0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0E, 0x7228), (0x0E, 0xEF73), (0x0F, 0x6073),
              (0x10, 0x6073), (0x10, 0x1598), (0x10, 0x7228), (0x10, 0xEF73),
              # v3 (revision 2.8): the same calibration block as v4, refused on its build alone
-             (0x10, 0x13B7))
+             (0x10, 0x13B7),
+             # v4 (revision 2.9) on the current layout: its block is the bridge's, its layout is 4
+             (0x11, 0x13B7),
+             # v5 (revision 3.0): not accepted (its dropouts are why v5.1 exists); the same block as v4
+             (0x12, 0x13B7))
 
 
 def angle_frame(ctr, mode, target, req=0x800, marker=5, reserved=0, b2=0, p7=0, pc=0, p13=0, low=0, chk=None):
@@ -295,7 +298,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
             self.assertEqual(ok, self._drive(start + sign * step), (speed, sign, start, step))
     # and the cap is the sender's: 250 deg/s, 0.1 deg units, 100 Hz
     self.assertEqual(RATE_MAX, round(angle.MAX_ANGLE_RATE_DEG_S * angle.DT_CTRL * angle.DEG_TO_CAN))
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       self.assertIn(f"#define MAZDA_ANGLE_RATE_MAX     {RATE_MAX} ", f.read())
 
   def test_rate_cap_is_drive_only(self):
@@ -505,18 +508,20 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
   def test_gate_counter_wrap_keeps_the_streak(self):
     # 15 -> 1 continues the sequence: two frames after the wrap, 20 ms apart, keep DRIVE fresh once the frame at 15 is past
     # its 36 ms. Read as a break (a 16-count or 0..15 counter), 1 would start the streak over and 2 alone is not enough
-    def frames(after):
+    def frames(before, after):
       self._slow()
-      for c in (13, 14, 15):
+      for c in before:
         self._fast_ctr(c)
       for c in after:
         self._advance(20000)
         self._rx(self._angle_meas_msg(0))
         self._fast_ctr(c)
-    self.assertTrue(self._gate_case(lambda: frames((1, 2))))
-    self.assertFalse(self._gate_case(lambda: frames((0, 2))))
-    self.assertTrue(self._gate_case(lambda: frames((2, 3))))   # one missed frame across the wrap: tolerated
-    self.assertFalse(self._gate_case(lambda: frames((3, 4))))
+    self.assertTrue(self._gate_case(lambda: frames((13, 14, 15), (1, 2))))
+    self.assertFalse(self._gate_case(lambda: frames((13, 14, 15), (0, 2))))
+    # one missed frame next to the wrap (1, 15 or 2) is tolerated like any other; two are a break
+    for before, after, ok in (((13, 14, 15), (2, 3), True), ((12, 13, 14), (1, 2), True), ((14, 15, 1), (3, 4), True),
+                              ((13, 14, 15), (3, 4), False), ((12, 13, 14), (2, 3), False), ((14, 15, 1), (4, 5), False)):
+      self.assertEqual(ok, self._gate_case(lambda before=before, after=after: frames(before, after)), (before, after))
 
   def test_gate_counter_jump(self):
     # [F9] the receiver contract: a jumped frame (flags right) counts for nothing, either way. The last fresh
@@ -745,9 +750,9 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self.assertFalse(self._gate_case(lambda p=page: (self._fast(), self._slow(page=p), self._fast(), self._fast())), page)
 
   def test_gate_wrong_build_on_ident(self):
-    # every earlier build (0x0A, 0x0C, 0x0D and 0x10 were driven; eps_flash updates them), 0x0E and 0x0F (never shipped),
-    # 0x12 and anything after
-    for build in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12, 0x1A,
+    # every earlier build (0x0A, 0x0C, 0x0D, 0x10 and 0x12 were driven; eps_flash updates them), 0x0E and 0x0F (never
+    # shipped), 0x14 and anything after
+    for build in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x14, 0x1A,
                   0x1C, 0x1D, 0x8A, 0x8D, 0x90, 0xFF):
       self.assertFalse(self._gate_case(lambda b=build: (self._slow(build=b), [self._fast() for _ in range(3)])), build)
       # sticky: a right build after a wrong one does not clear it, nor a wrong one after a right one
@@ -760,17 +765,30 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
                          (hex(build), hex(cal_id)))
 
   def test_gate_listed_pair(self):
-    # the IDENT page's (BUILD, CAL_ID) must be the one listed pair (angle.BUILD_ID / CAL_ID, mazda.h MAZDA_ANGLE_BUILD /
+    # the IDENT page's (BUILD, CAL_ID) must be the one listed pair (angle.BUILD_ID / CAL_ID, mazda_angle.h MAZDA_ANGLE_BUILD /
     # MAZDA_ANGLE_CAL_ID)
-    self.assertEqual(set(angle.FIRMWARES), {(angle.BUILD_ID, angle.CAL_ID)})
+    self.assertEqual(set(angle.FIRMWARES), {(angle.BUILD_ID, angle.CAL_ID), (angle.BUILD_V4, angle.CAL_ID_V4)})
+    self.assertEqual((angle.BUILD_ID, angle.CAL_ID, angle.BUILD_V4, angle.CAL_ID_V4), (0x13, 0xFA90, 0x11, 0x13B7))
     payload = [angle.BUILD_ID, *CAL_ID.to_bytes(2, "big")]
     self.assertTrue(self._gate_case(lambda: (self._slow(payload=payload), [self._fast() for _ in range(3)])))
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._slow(payload=payload), self._fast())))
+    # the v4 bridge (owner, 2026-12-14): build 0x11 with its own block on layout 4 only, the current build only on
+    # layout 5; v4 with the current block, and the current build with v4's, are not pairs
+    v4 = [angle.BUILD_V4, *angle.CAL_ID_V4.to_bytes(2, "big")]
+    for cross, lay in (([angle.BUILD_V4, *CAL_ID.to_bytes(2, "big")], 4), ([angle.BUILD_ID, *angle.CAL_ID_V4.to_bytes(2, "big")], 5)):
+      self.assertFalse(self._gate_case(lambda p=cross, y=lay: (self._slow(layout=y, payload=p), [self._fast() for _ in range(3)])))
+    # v5 (0x12) with its block, on its layout: unknown
+    v5 = [0x12, *angle.CAL_ID_V4.to_bytes(2, "big")]
+    self.assertFalse(self._gate_case(lambda: (self._slow(layout=5, payload=v5), [self._fast() for _ in range(3)])))
+    self.assertFalse(self._gate_case(lambda: (self._arm(), self._slow(layout=5, payload=v5), self._fast())))
+    self.assertTrue(self._gate_case(lambda: (self._slow(layout=4, payload=v4), [self._fast() for _ in range(3)])))
+    self.assertFalse(self._gate_case(lambda: (self._slow(layout=5, payload=v4), [self._fast() for _ in range(3)])))
+    self.assertFalse(self._gate_case(lambda: (self._slow(layout=4, payload=payload), [self._fast() for _ in range(3)])))
 
   def test_gate_old_and_cross_pairs(self):
     # build and calibration are one check: every pair an earlier firmware had, the listed calibration on any other build
     # and any other calibration on the listed build, sticky like a wrong build
-    pairs = (*OLD_PAIRS, *((b, CAL_ID) for b in (0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x12)),
+    pairs = (*OLD_PAIRS, *((b, CAL_ID) for b in (0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x14)),
              *((angle.BUILD_ID, c) for _, c in OLD_PAIRS if c != CAL_ID),
              (angle.BUILD_ID, CAL_ID ^ 0x0001), (angle.BUILD_ID, CAL_ID ^ 0x8000), (angle.BUILD_ID, CAL_ID ^ 0x0100))
     for build, cal_id in pairs:
@@ -869,7 +887,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self.assertTrue(self._gate_case(lambda p=page: (self._arm(), self._slow(page=p, payload=[0x01, 0xFF, 0x80]), self._fast())), page)
 
   def test_gate_wrong_layout(self):
-    for layout in (0, 1, 2, 3, 5, 15):  # 3: revision 2.2
+    for layout in (0, 1, 2, 3, 6, 15):  # 3: revision 2.2 (4: the v4 bridge, test_gate_listed_pair)
       for page in (angle.Page.IDENT, angle.Page.LOOP):
         def wrong(layout=layout, page=page):
           self._arm()
@@ -892,8 +910,9 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._fast()
         self._fast()
       self.assertFalse(self._gate_case(non_ident_first), page)
-    # IDENT first is fine
+    # IDENT first is fine, and so is another page from counter 1 on
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._restart(), self._fast(), self._fast())))
+    self.assertTrue(self._gate_case(lambda: (self._arm(), self._slow(counter=1, page=angle.Page.LAW), self._fast())))
 
   def test_gate_unknown_page(self):
     for page in (6, 7):
@@ -1008,7 +1027,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertTrue(self._drive(0, increment_timer=False))
 
   def test_speed_age_define(self):
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       self.assertIn("#define MAZDA_ANGLE_SPEED_MAX_AGE 50000U", f.read())
 
   def test_gate_no_meas_ever(self):
@@ -1185,7 +1204,7 @@ class TestMazdaAngleSafety(MazdaAngleBase):
 class TestMazdaAngleLongSafety(unittest.TestCase):
   """Alpha long (the radar race) on the angle EPS: the race rx checks plus 0x082 and 0x215, the race slot, and the
   same angle rules (TestMazdaRadarRaceSafety in test_mazda.py covers the race itself, which the angle bit does not touch)."""
-  PARAM = MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD | ANGLE
+  PARAM = tm.RACE | ANGLE
 
   def setUp(self):
     self.safety = libsafety_py.libsafety
@@ -1229,6 +1248,31 @@ class TestMazdaAngleLongSafety(unittest.TestCase):
     rx(angle.FB_FAST_ADDR, fast_bytes(1))
     self.assertTrue(tx(angle_frame(2, angle.MODE_DRIVE, 0)))
     self.assertFalse(tx(bytes.fromhex("b9a0002002000023")))  # a torque frame
+
+
+class TestMazdaAngleTeardownSafety(unittest.TestCase):
+  """Alpha long by radar teardown on the angle EPS (interface.py sets LONG and ANGLE together): the teardown's rx checks
+  and TX list plus 0x082 and 0x215, no race slot, and the same angle rules."""
+  PARAM = MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.LONG | ANGLE
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, self.PARAM)
+    self.safety.init_tests()
+
+  def test_rx_checks(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    addrs = {cfg.rx_checks[i].msg[0].addr for i in range(self.safety.get_rx_checks_len())}
+    self.assertEqual({0x09d, 0x240, 0x202, 0x165, 0x082, 0x215}, addrs)
+
+  def test_teardown_tx_list(self):
+    tester_present = libsafety_py.make_CANPacket(0x764, 0, bytes.fromhex("023e800000000000"))
+    self.assertTrue(self.safety.safety_tx_hook(tester_present))
+
+  def test_no_race_slot(self):
+    self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
+
+  test_angle_rules_apply = TestMazdaAngleLongSafety.test_angle_rules_apply
 
 
 class TestMazdaTorqueConfigRejectsAngle(unittest.TestCase):
@@ -1318,7 +1362,7 @@ class TestSpecRow(unittest.TestCase):
     self.assertEqual(row["max_angle"], angle.PANDA_MAX_ANGLE)
     self.assertEqual(row["frequency"], angle.PANDA_FREQUENCY)
     self.assertEqual(row["angle_deg_to_can"], angle.DEG_TO_CAN)
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda.h")) as f:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../modes/mazda_angle.h")) as f:
       src = f.read()
     self.assertIn(f".slip_factor = {row['slip_factor']!r}f,", src)
     self.assertIn(f".steer_ratio = {row['steer_ratio']}f,", src)

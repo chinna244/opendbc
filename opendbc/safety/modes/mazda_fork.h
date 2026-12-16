@@ -1,0 +1,118 @@
+#ifndef SAFETY_MODES_MAZDA_FORK_H
+#define SAFETY_MODES_MAZDA_FORK_H
+
+#include "opendbc/safety/modes/mazda_common.h"
+#include "opendbc/safety/modes/mazda_angle.h"
+
+// What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD) and the camera-only TJA
+// press-off (MAZDA_PARAM_SP_TJA_BUTTON).
+
+// sunnypilot safety param: Auto Hold may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
+#define MAZDA_PARAM_SP_AUTO_HOLD 4U
+// The Auto Hold button and parking brake switch, from the car.
+#define MAZDA_AUTO_HOLD_BTN 0x203U
+// The parking brake and Auto Hold status, from the car.
+#define MAZDA_EPB           0x79U
+
+// The camera-only TJA press-off: at least this far apart, at most MAZDA_CAM_PRESS_MAX in a burst,
+// and the burst ends after MAZDA_CAM_PRESS_QUIET_US without one. Its burst state is in SafetyState.
+#define MAZDA_CAM_PRESS_MIN_US 900000U
+#define MAZDA_CAM_PRESS_MAX 4U
+#define MAZDA_CAM_PRESS_QUIET_US 5000000U
+// Frames allowed in one Auto Hold press, the quiet time before the next press, and how old the real button
+// frame and the status may be.
+#define MAZDA_AUTO_HOLD_MAX_FRAMES 12U
+#define MAZDA_AUTO_HOLD_QUIET_US 2000000U
+#define MAZDA_AUTO_HOLD_FRESH_US 50000U
+
+static bool mazda_cam_tja_press_msg_valid(const CANPacket_t *msg) {
+  // Exact wheel TJA press over the idle pattern (route 00000097: 0009ffcc00000000): every other
+  // button bit 0, its inversions 1, CTR the only free bits in byte 3.
+  return (GET_LEN(msg) == 8U) && (msg->data[0] == 0x00U) &&
+         (msg->data[1] == 0x09U) && (msg->data[2] == 0xffU) &&
+         ((msg->data[3] & 0xc3U) == 0xc0U) && (msg->data[4] == 0x00U) &&
+         (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
+}
+
+static bool mazda_auto_hold_press_msg_valid(const CANPacket_t *msg) {
+  // The car's last 0x203 with only the Auto Hold bit set (byte 3 bit 0), its counter one ahead and its
+  // checksum to match. The parking brake switch bits (byte 6 bits 6-7) must be clear, so this can
+  // never apply or release the parking brake, and the driver's own press is never extended.
+  const uint8_t *last = safety.mazda_auto_hold_btn;
+  bool valid = safety.mazda_auto_hold_btn_seen && (GET_LEN(msg) == 8U) &&
+               ((last[3] & 0x1U) == 0U) && ((last[6] & 0xc0U) == 0U);
+  for (int i = 0; i < 8; i++) {
+    if ((i != 3) && (i != 4) && (i != 5)) {
+      valid = valid && (msg->data[i] == last[i]);
+    }
+  }
+  uint32_t last_ctr = (uint32_t)last[4] >> 4;
+  uint32_t ctr = (last_ctr + 1U) & 0xfU;
+  uint32_t chk = ((uint32_t)last[5] + last_ctr + 0xffU - ctr) & 0xffU;
+  valid = valid && (msg->data[3] == (last[3] | 0x1U)) && (msg->data[4] == ((ctr << 4) | (last[4] & 0xfU))) && (msg->data[5] == chk);
+  return valid;
+}
+
+// openpilot's Auto Hold press (0x203, main bus)
+static bool mazda_auto_hold_tx(const CANPacket_t *msg) {
+  bool tx = true;
+  // The button toggles: only while the car reports Auto Hold off, so a press does not end a
+  // reported hold, and in short presses with a quiet time between them.
+  bool fresh = (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_btn_ts) < MAZDA_AUTO_HOLD_FRESH_US) &&
+               (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_status_ts) < MAZDA_AUTO_HOLD_FRESH_US);
+  if (safety_get_ts_elapsed(safety_ts, safety.mazda_auto_hold_tx_ts) >= MAZDA_AUTO_HOLD_QUIET_US) {
+    safety.mazda_auto_hold_count = 0U;
+  }
+  if (safety_setup.mazda_auto_hold && safety.mazda_auto_hold_off && fresh && mazda_auto_hold_press_msg_valid(msg) &&
+      (safety.mazda_auto_hold_count < MAZDA_AUTO_HOLD_MAX_FRAMES)) {
+    safety.mazda_auto_hold_count += 1U;
+    safety.mazda_auto_hold_tx_ts = safety_ts;
+  } else {
+    tx = false;
+  }
+  return tx;
+}
+
+// openpilot's camera-only TJA press (CRZ_BTNS, camera bus)
+static bool mazda_cam_press_tx(const CANPacket_t *msg) {
+  bool tx = true;
+  // Camera-only TJA press (mads update_camera_tja: press the camera's own TJA off): the exact
+  // press, only while openpilot steers, paced and capped per burst.
+  // It reaches the camera alone, never the body or the panda's own MADS button.
+  // safety_ts: both safety copies decide on the same time
+  uint32_t ts = safety_ts;
+  uint32_t since = safety_get_ts_elapsed(ts, safety.mazda_cam_press_ts);
+  if ((safety.mazda_cam_press_count > 0U) && (since >= MAZDA_CAM_PRESS_QUIET_US)) {
+    safety.mazda_cam_press_count = 0U;
+  }
+  bool paced = (safety.mazda_cam_press_count == 0U) || (since >= MAZDA_CAM_PRESS_MIN_US);
+  if (safety_setup.mazda_tja_button && mazda_cam_tja_press_msg_valid(msg) && mazda_openpilot_controlling() &&
+      paced && (safety.mazda_cam_press_count < MAZDA_CAM_PRESS_MAX)) {
+    safety.mazda_cam_press_count += 1U;
+    safety.mazda_cam_press_ts = ts;
+  } else {
+    tx = false;
+  }
+  return tx;
+}
+
+// The Auto Hold button (0x203) and parking brake status (0x79) are no rx checks: a car without them still
+// steers and cruises. They are read here, and a press needs both fresh (MAZDA_AUTO_HOLD_FRESH_US, mazda_auto_hold_tx).
+static void mazda_rx_unchecked(const CANPacket_t *msg) {
+  if (safety_setup.mazda_auto_hold && (GET_LEN(msg) == 8U)) {
+    if (msg_matches(msg, MAZDA_AUTO_HOLD_BTN, MAZDA_MAIN)) {
+      for (int i = 0; i < 8; i++) {
+        safety.mazda_auto_hold_btn[i] = msg->data[i];
+      }
+      safety.mazda_auto_hold_btn_seen = true;
+      safety.mazda_auto_hold_btn_ts = safety_ts;
+    }
+    if (msg_matches(msg, MAZDA_EPB, MAZDA_MAIN)) {
+      safety.mazda_auto_hold_off = (msg->data[3] & 0xc0U) == 0U;
+      safety.mazda_auto_hold_status_ts = safety_ts;
+    }
+  }
+  mazda_angle_rx_unchecked(msg);
+}
+
+#endif  // SAFETY_MODES_MAZDA_FORK_H

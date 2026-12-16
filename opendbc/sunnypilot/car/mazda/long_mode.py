@@ -6,7 +6,7 @@ See the LICENSE.md file in the root directory for more details.
 """
 
 from opendbc.car import Bus, structs
-from opendbc.car.mazda.values import DBC, MazdaFlags, MazdaSafetyFlags, race_denied, race_pcm, race_safety_param
+from opendbc.car.mazda.values import DBC, MazdaFlags, MazdaSafetyFlags, race_denied, race_pcm
 
 # The driver's choice of how alpha long takes the car, read at car start: the radar teardown (RADAR_MODE_TEARDOWN,
 # the interface's default), which silences the radar over UDS and stands in for it, or the radar race
@@ -51,6 +51,6 @@ def apply_long_mode(CP: structs.CarParams, params_dict: dict[str, str]) -> None:
     return
   CP.flags &= ~MazdaFlags.RADAR_TEARDOWN.value
   safety = CP.safetyConfigs[0]
-  safety.safetyParam = (safety.safetyParam & ~MazdaSafetyFlags.LONG.value) | race_safety_param(engine_fw(CP))
+  safety.safetyParam = (safety.safetyParam & ~MazdaSafetyFlags.LONG.value) | MazdaSafetyFlags.RADAR_RACE.value
   # the live radar's tracks, as the interface's radar verdict has them
   CP.radarUnavailable = Bus.radar not in DBC[CP.carFingerprint] or bool(CP.flags & MazdaFlags.G46L_RADAR)

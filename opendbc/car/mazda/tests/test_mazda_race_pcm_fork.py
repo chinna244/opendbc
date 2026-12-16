@@ -1,14 +1,13 @@
 """fork: the radar race is verified on the CX-5 2022's PW67 PCM (upstream lists it too), and our sunnypilot flags never share a bit with
 upstream's (Auto Hold moved to 32 when upstream took 4 and retired 8 and 16)."""
-from opendbc.car.mazda.values import MazdaSafetyFlags, race_pcm, race_safety_param
+from opendbc.car.mazda.values import race_pcm
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 
 PW67 = b'PW67-188K2-E\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'  # routes 00000021/00000022
 
 
-def test_pw67_is_offered_the_race_with_the_bus_hold():
+def test_pw67_is_verified_for_the_race():
   assert race_pcm([PW67])
-  assert race_safety_param([PW67]) == MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD  # not a known Denso part
 
 
 def test_other_pw_parts_are_not_verified():

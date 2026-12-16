@@ -124,25 +124,25 @@ class TestFscSettleGate:
 
 
 class TestStockFcw:
-  """0x21d (CAM_EMPTY) idles at STATUS 0x7f and leaves it only while the camera actively
-  shows its SCBS collision display (route 0000004d t+213). The payloads are the captured
-  idle and active frames from that route."""
+  """0x21d (CAM_EMPTY) is not a warning: it leaves its idle 0x7f for any close object ahead in drive,
+  counting down with the range, and goes back on reverse. The payloads are from the teardown drive
+  a96a55132ec522c9/00000115, which raised a false FCW creeping up to a garage wall at 1.1 m/s."""
 
-  IDLE = bytes.fromhex("7f3fff00000affff")
-  ACTIVE = bytes.fromhex("52124b00000ad294")
+  IDLE = bytes.fromhex("7f3fff06502affff")
+  NEAR_WALL = (bytes.fromhex("51114706502ace73"), bytes.fromhex("4d0d3706502ad294"), bytes.fromhex("47071f06502ad294"))
 
   def feed_21d(self, CI, payload, i=0):
     ret, _ = feed(CI, i, (CAM_EMPTY, payload, 2))
     return ret
 
-  def test_display_active_sets_fcw(self):
+  def test_close_object_is_not_fcw(self):
     CI = teardown_ci()
     assert self.feed_21d(CI, self.IDLE).stockFcw is False
-    assert self.feed_21d(CI, self.ACTIVE, 1).stockFcw is True
-    assert self.feed_21d(CI, self.IDLE, 2).stockFcw is False
+    for i, payload in enumerate(self.NEAR_WALL, 1):
+      assert self.feed_21d(CI, payload, i).stockFcw is False
 
   def test_no_fcw_before_first_camera_frame(self):
-    # the parser reads STATUS as 0 before the first frame, which is != 0x7f
+    # the parser reads every camera signal as 0 before the first frame
     ret, _ = teardown_ci().update([(0, [])])
     assert ret.stockFcw is False
 
@@ -397,7 +397,7 @@ class TestMainOffDebounce:
     import os
     import re
     import opendbc.safety
-    header = open(os.path.join(os.path.dirname(opendbc.safety.__file__), "modes", "mazda.h")).read()
+    header = open(os.path.join(os.path.dirname(opendbc.safety.__file__), "modes", "mazda_teardown.h")).read()
     samples = int(re.search(r"#define MAZDA_MAIN_OFF_DEBOUNCE\s+(\d+)U", header).group(1))
     assert samples == MAIN_OFF_DEBOUNCE_SAMPLES
 
@@ -414,17 +414,6 @@ class TestLongModeToggle:
     CP = car_params(alpha_long=True, teardown=True)
     apply_long_mode(CP, {})
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
-
-  @pytest.mark.parametrize("pcm, hold", [
-    (b'PW8G-188K2-A\x00\x00', False),
-    (b'PX2G-188K2-H\x00\x00', True),
-    (b'PXFG-188K2-C\x00\x00', True),
-    (b'PW67-188K2-E\x00\x00', True),
-  ])
-  def test_race_holds_the_bus_unless_denso(self, pcm, hold):
-    CP = car_params(alpha_long=True, car_fw=[pcm_fw(pcm)])
-    assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.RADAR_RACE
-    assert bool(CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.PCM_HOLD) == hold
 
   def test_race_when_chosen(self):
     CP = car_params(alpha_long=True)
@@ -459,10 +448,10 @@ class TestLongModeToggle:
     CP = structs.CarParams(brand="mazda", alphaLongitudinalAvailable=False, carFw=[pcm_fw()])
     assert not race_offered(CP)
 
-  def test_an_unverified_pcm_races_with_the_hold(self):
+  def test_an_unverified_pcm_races(self):
     CP = car_params(alpha_long=True, car_fw=[pcm_fw(b'PYFB-188K2-A\x00\x00')])
     param = CP.safetyConfigs[0].safetyParam
-    assert param & MazdaSafetyFlags.RADAR_RACE and param & MazdaSafetyFlags.PCM_HOLD and not param & MazdaSafetyFlags.LONG
+    assert param & MazdaSafetyFlags.RADAR_RACE and not param & MazdaSafetyFlags.LONG
     assert not CP.flags & MazdaFlags.RADAR_TEARDOWN
 
   def test_a_denied_pcm_runs_the_teardown_whatever_the_param(self, monkeypatch):
@@ -483,7 +472,7 @@ class TestLongModeToggle:
     CP = car_params(alpha_long=True, teardown=True)
     param = CP.safetyConfigs[0].safetyParam
     assert param & MazdaSafetyFlags.LONG
-    assert not param & (MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.PCM_HOLD)
+    assert not param & MazdaSafetyFlags.RADAR_RACE
     assert param & MazdaSafetyFlags.EPS_HW
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
     # the radar is silenced: no tracks

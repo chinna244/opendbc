@@ -54,23 +54,31 @@ DEG_TO_CAN = 10
 # ---- 0x6B2 / 0x6B3 (protocol_m1.md section 3) ----
 FB_FAST_ADDR = 0x6B2
 FB_SLOW_ADDR = 0x6B3
-# The EPS firmware angle mode runs on, as the (BUILD, CAL_ID) pair the 0x6B3 IDENT page reports (mazda.h
+# The EPS firmware angle mode runs on, as the (BUILD, CAL_ID) pair the 0x6B3 IDENT page reports (mazda_angle.h
 # mazda_angle_firmware_known, the same pair, checked by test). CAL_ID is the CRC-16/CCITT-FALSE of the calibration block
 # (spec consts.cal_id_of), so the pair pins both the code and the tune openpilot steers with. One pair (owner, 2026-12-11:
 # every car runs the current firmware, no backwards compatibility): any other build or calibration is refused for the
 # ignition with a permanent cause that says which side needs updating (Cause.BUILD_OLD: the EPS, flash it; BUILD_NEW:
 # openpilot; CAL_UNKNOWN: the EPS's calibration, flash it). The earlier firmwares (0x0A, 0x0C, 0x0D, 0x10) are no longer driven;
-# eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda.h, in
-# the same change. The calibration block is unchanged from 0x10 (v3, revision 2.8), so CAL_ID alone does not tell v3
-# from v4: the build is checked with it, and (0x10, CAL_ID) is refused.
+# eps_flash keeps their release lines to recognise and update them. A new firmware is a new pair here and in mazda_angle.h, in
+# the same change. v3 (0x10), v4 (0x11) and v5 (0x12) share one calibration block (0x13B7), so its id alone does not
+# tell them apart: the build is checked with it.
+# v5 (0x12, revision 3.0) is not accepted: it dropped out on the road twice (TRACK_FAULT after an assisted curve), which
+# is what v5.1 fixes, and the owner counts a dropout as a safety issue. A v5 EPS gets BUILD_OLD: update the EPS.
+# Bridge (owner, 2026-12-14): v4 (0x11) with its own block (CAL_ID_V4) is accepted too, only on its own telemetry
+# layout (LAYOUT_BUILDS). Remove the 0x11 entries once every car runs the current firmware.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
 # tolerance: otherwise REASON 6 ANGLE_INVALID, not latched, tried again every tick (ENGAGE_ACCEPT_S).
-BUILD_ID = 0x11           # v4, revision 2.9
-CAL_ID = 0x13B7           # cal_target_r9b as calibration v12, the spec27 serialiser's
-FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9b"}
-LAYOUT_VERSION = 4        # telemetry layout, every 0x6B3 byte 0 [7:4]
+BUILD_ID = 0x13           # v5.1, revision 3.1
+CAL_ID = 0xFA90           # cal_target_r9c as calibration v12, the spec's serialiser's
+BUILD_V4 = 0x11          # v4, revision 2.9: the bridge pair
+CAL_ID_V4 = 0x13B7       # cal_target_r9b, the block v4 carries
+FIRMWARES = {(BUILD_ID, CAL_ID): "cal_target_r9c", (BUILD_V4, CAL_ID_V4): "cal_target_r9b"}
+LAYOUT_VERSION = 5        # telemetry layout, every 0x6B3 byte 0 [7:4] (5: byte 1 bit 3 AT_LIMIT)
+LAYOUT_BUILDS = {4: BUILD_V4, LAYOUT_VERSION: BUILD_ID}   # the layout each accepted build speaks (bridge: v4 on 4)
+LAYOUTS_NAMING_BUILD = (4, LAYOUT_VERSION)   # IDENT pages whose BUILD names an older or newer EPS for the alert
 CTR_RESTART = 0           # both counters: the first frame of a run, never inside one
 
 
@@ -150,7 +158,7 @@ class Cause(IntEnum):
 # CarState.angle_fault_self_clearing, true only while the angle path's steerFaultTemporary rests on one of these alone.
 SELF_CLEARING_CAUSES = frozenset({Cause.CALL_GAP, Cause.STATE_FAULT})
 
-# ---- the panda's row: mazda.h MAZDA_ANGLE_LIMITS / MAZDA_ANGLE_PARAMS, the spec's consts.panda_row() ----
+# ---- the panda's row: mazda_angle.h MAZDA_ANGLE_LIMITS / MAZDA_ANGLE_PARAMS, the spec's consts.panda_row() ----
 # The EPS clamp and jump rows were generated never tighter than this model, so the panda is the
 # limit that binds. The vehicle model is the CX-5 2022's (MAZDA_CX5_2022: wheelbase 2.698,
 # steerRatio 18.1, centerToFront 0.41 wb, tireStiffnessFactor 1.0).
@@ -274,12 +282,16 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # STANDBY, and DRIVE waits TGT_CLAMP_HOLD_S before it comes back.
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
-# AUTH_CLIP (layout 4, every 0x6B3): the EPS's output saturated on its authority table A(v), below both d_max and
-# the stock limit. Telemetry only: DRIVE goes on, the EPS just steers less hard than asked. AUTH_CLIP_FRAMES
-# 0x6B3 in a row (about 0.5 s) make it persistent, which carstate reports (angle_auth_clipped) so a "steering
-# limited" alert can name the EPS's table as the reason; openpilot's own angle saturation check (THETA not
-# following the plan) is what raises the alert.
-AUTH_CLIP_FRAMES = 42
+# AT_LIMIT (layout 5, every 0x6B3, revision 3.0): the EPS is at its torque limit: its demand saturated outward or its
+# stall term filling the gap to the limit. Telemetry only: DRIVE
+# goes on. AT_LIMIT_FRAMES 0x6B3 in a row (about 0.3 s) make it persistent, which carstate reports (angle_at_limit)
+# for the soft "steering at limit" cue; openpilot's own angle saturation check (THETA not following the plan) still
+# raises steerSaturated.
+AT_LIMIT_FRAMES = 25
+# offset_check: THETA - 0x082 averaged over 1 s of still frames after the latch, a warning above 0.3 deg
+OFFSET_N = 100
+OFFSET_STILL_DEG_S = 2.
+OFFSET_WARN_DEG = 0.3
 
 
 def get_safety_CP():
@@ -368,11 +380,11 @@ def decode_slow(dat: bytes | bytearray) -> dict:
   of the authority ramp, the post-latch ramp and the opposing-hand gain; byte 5 bit 7 LAW_LATCHED, bits 6:0 SEEDS (the
   engage-seed routine's write count). Page MOTOR byte 6: HANDS (bits 2:1) 3 while latched and 0 otherwise, DRV_OPPOSE
   (bit 3: counter-torque against the direction of travel, or any torque on a straight), bits 4-5 reserved 0, ASSIST (bit 6:
-  the driver helping in the direction of travel); all of it for logs, nothing acts on it. AUTH_CLIP reads 0. No TBAR page
+  the driver helping in the direction of travel); all of it for logs, nothing acts on it beyond the soft cue. AT_LIMIT (layout 5) is the EPS at its torque limit. No TBAR page
   (PAGE_CYCLE)."""
   page = dat[1] >> 5
   d = {"layout": dat[0] >> 4, "counter": dat[0] & 0xF, "page": page,
-       "tgt_clamp": bool(dat[1] & 0x10), "auth_clip": bool(dat[1] & 0x8), "stock_clip": bool(dat[1] & 0x4),
+       "tgt_clamp": bool(dat[1] & 0x10), "at_limit": (dat[0] >> 4) == LAYOUT_VERSION and bool(dat[1] & 0x8), "stock_clip": bool(dat[1] & 0x4),
        "rl_active": bool(dat[1] & 0x2), "d_sat": bool(dat[1] & 0x1), "slot": int.from_bytes(dat[2:4], "big", signed=True)}
   if page == Page.IDENT:
     d.update(build=dat[4], cal_id=int.from_bytes(dat[5:7], "big"))
@@ -392,12 +404,12 @@ def decode_slow(dat: bytes | bytearray) -> dict:
 
 
 def slow_frame_ok(slow: dict) -> bool:
-  """A 0x6B3 this code speaks (mazda.h mazda_angle_rx_unchecked): LAYOUT 4 on every frame, a page layout 4
+  """A 0x6B3 this code speaks (mazda_angle.h mazda_angle_rx_unchecked): LAYOUT 4 on every frame, a page layout 4
   has, BUILD_ID on IDENT pages, and a run (counter 0) that starts on IDENT. Anything else is sticky."""
-  if slow["layout"] != LAYOUT_VERSION or slow["page"] > max(Page):
+  if slow["layout"] not in LAYOUT_BUILDS or slow["page"] > max(Page):
     return False
   if slow["page"] == Page.IDENT:
-    return slow["build"] == BUILD_ID
+    return slow["build"] == LAYOUT_BUILDS[slow["layout"]]
   return slow["counter"] != CTR_RESTART
 
 
@@ -406,7 +418,7 @@ class AngleFeedback:
 
   Kept out of the CANParser on purpose: the frames come and go with the EPS's output path, so they
   must never count toward canValid, and their checksum and counter are checked here exactly as the
-  panda checks them (mazda.h mazda_angle_rx_unchecked):
+  panda checks them (mazda_angle.h mazda_angle_rx_unchecked):
   - a frame counts only with a good checksum and length;
   - counter 0 starts a new run: everything before it stops counting (freshness, the engage hold). A run starts with
     one or more counter-0 frames (revision 2.5): each one restarts again, and their number is never counted;
@@ -468,7 +480,8 @@ class AngleFeedback:
     self.speed_mismatch = False       # |SPD_USED - ENGINE_DATA| beyond SPEED_MISMATCH_KPH, with hysteresis
     self.tgt_clamp_frames = 0         # 0x6B3 in a row with TGT_CLAMP
     self.seeds: int | None = None     # SEEDS (page LAW): the engage-seed routine's writes, for logs
-    self.auth_clip_frames = 0         # 0x6B3 in a row with AUTH_CLIP
+    self.at_limit_frames = 0         # 0x6B3 in a row with AT_LIMIT
+    self.offset_sum, self.offset_n, self.offset_done = 0., 0, False   # THETA - 0x082 after the latch (offset_check)
     # openpilot is told STEER_ACTUATOR_DELAY (the loop delay plus PLAN_LEAD_S); False: LOOP_DELAY alone (CP_SP
     # ANGLE_NO_PLAN_LEAD, set by carstate), for an A/B on the car
     self.plan_lead = True
@@ -495,7 +508,7 @@ class AngleFeedback:
         self.run_start_ns = t
         self.speed_mismatch = False
         self.tgt_clamp_frames = 0
-        self.auth_clip_frames = 0
+        self.at_limit_frames = 0
       elif self.counter is not None and c == next_counter(self.counter):
         self.streak = min(self.streak + 1, FB_STREAK)
         self.skipped = False
@@ -538,10 +551,10 @@ class AngleFeedback:
       self.pages[slow["page"]] = slow
       self.page_ns[slow["page"]] = t
       self.tgt_clamp_frames = min(self.tgt_clamp_frames + 1, 255) if slow["tgt_clamp"] else 0
-      self.auth_clip_frames = min(self.auth_clip_frames + 1, 255) if slow["auth_clip"] else 0
+      self.at_limit_frames = min(self.at_limit_frames + 1, 255) if slow["at_limit"] else 0
       if not slow_frame_ok(slow):
         self.build_bad = True
-        if slow["page"] == Page.IDENT and slow["layout"] == LAYOUT_VERSION and self.bad_build is None:
+        if slow["page"] == Page.IDENT and slow["layout"] in LAYOUTS_NAMING_BUILD and self.bad_build is None:
           self.bad_build = slow["build"]   # the first one, for the alert: older or newer than this side
       elif slow["page"] not in PAGE_CYCLE:
         # a page this firmware's cadence does not have (TBAR): a protocol error, sticky
@@ -693,10 +706,24 @@ class AngleFeedback:
   def speed_ok(self) -> bool:
     return self.speed_known and not self.speed_invalid and not self.speed_mismatch
 
+  def offset_check(self, sas_deg: float) -> None:
+    """THETA - 0x082 over the first OFFSET_N still frames after the reference latch, logged once per ignition
+    (revision 3.0 latches on the SAS mean, so it should be about 0; 2.9 kept up to 1.5 deg). Logs only."""
+    f = self.fast
+    if self.offset_done or f is None or not f["ref_latched"] or abs(f["rate_deg_s"]) > OFFSET_STILL_DEG_S:
+      return
+    self.offset_sum += f["theta_deg"] - sas_deg
+    self.offset_n += 1
+    if self.offset_n >= OFFSET_N:
+      self.offset_done = True
+      off = self.offset_sum / self.offset_n
+      (carlog.warning if abs(off) > OFFSET_WARN_DEG else carlog.info)(
+        {"event": "mazdaAngleEpsOffset", "offset_deg": round(off, 3), "firmware": self.firmware})
+
   @property
-  def auth_clipped(self) -> bool:
-    """AUTH_CLIP held for AUTH_CLIP_FRAMES 0x6B3: the EPS's authority table is limiting the steering (telemetry)."""
-    return self.auth_clip_frames >= AUTH_CLIP_FRAMES
+  def at_limit(self) -> bool:
+    """AT_LIMIT held for AT_LIMIT_FRAMES 0x6B3: the EPS is at its torque limit (telemetry, the soft cue)."""
+    return self.at_limit_frames >= AT_LIMIT_FRAMES
 
   @property
   def eps_clamp_deg(self) -> float | None:

@@ -4,7 +4,7 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 
-mazda.h's angle limits for the angle EPS, as the panda computes them in float32: steer_angle_cmd_checks_vm
+mazda_angle.h's angle limits for the angle EPS, as the panda computes them in float32: steer_angle_cmd_checks_vm
 with MAZDA_ANGLE_PARAMS at vehicle_speed.min = v_ms. The same computation as the spec's
 consts.panda_angle_limits (zoompilot-research eps_angle/spec), which a test checks when the spec is present.
 """
