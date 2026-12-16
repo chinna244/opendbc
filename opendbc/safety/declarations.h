@@ -233,6 +233,7 @@ typedef struct {
   uint32_t hold_gap_us;    // hold when the beacon is due within this of the sender's frame ending (ours would not be done),
   uint32_t hold_after_us;  // and while the sender's frame is due up to this long after the beacon's earliest start
   uint32_t hold_lead_us;   // a hold starts this long ahead of the sender's earliest start
+  bool probe;              // the panda's calibration overrides are allowed (its 0xaa-0xac requests)
 } RaceSlot;
 
 // A stock frame with no counter cannot be raced: every frame is taken. The panda instead sends its own copy right after each
@@ -515,6 +516,7 @@ typedef struct {
   // zoompilot
   bool mazda_radar_race;
   bool mazda_longitudinal;  // radar-teardown longitudinal
+  bool mazda_race_probe;  // parked race calibration
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only

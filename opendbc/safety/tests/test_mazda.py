@@ -14,9 +14,9 @@ from opendbc.safety.tests.common import CANPackerSafety, make_msg
 RACE = MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.EPS_HW
 DEBOUNCE = CarControllerParams.MAIN_OFF_DEBOUNCE_SAMPLES
 # safety params no longer read, which a new flag must not take: an older car side may still send them. 4: the legacy
-# EPS bit; 16: PCM_HOLD (the race holds on every PCM now); 32: the bench race calibration
+# EPS bit; 16: PCM_HOLD (the race holds on every PCM now)
 RETIRED_PCM_HOLD = 16
-RETIRED_PARAMS = (4, RETIRED_PCM_HOLD, 32)
+RETIRED_PARAMS = (4, RETIRED_PCM_HOLD)
 
 
 class TestMazdaSafetyParams(unittest.TestCase):
@@ -471,6 +471,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertLess(slot.hold_addr, 1 << 29)
     # held when the radar's frame and ours would not both be done before 0xFD, until 0xFD is seen
     self.assertEqual((800, 400, 200), (slot.hold_gap_us, slot.hold_after_us, slot.hold_lead_us))
+    self.assertFalse(slot.probe)
 
   # ---- the dash lead (mazda_shadow_build)
 
@@ -521,7 +522,11 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertTrue(self._shadow(0, 2, age_us=249_999)[0])
     self.assertFalse(self._shadow(0, 2, age_us=250_000)[0])
 
-  def test_no_copy_on_a_relay_fault(self):
+  def test_no_copy_in_probe_mode_or_on_a_relay_fault(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
+    self._engage()
+    self.assertFalse(self._shadow(0, 2)[0])
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE)
     self._engage()
     self.safety.set_relay_malfunction(True)
     self.assertFalse(self._shadow(0, 2)[0])
@@ -736,10 +741,15 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         self.assertTrue(built)
         self.assertEqual(round(expected * 1024), self._accel_raw(out))
 
-  def test_an_emergency_never_races_disengaged(self):
+  def test_an_emergency_never_races_disengaged_or_in_the_probe(self):
     self._moving(True)
     self.safety.set_controls_allowed(False)
     self.assertFalse(self._build(self._emergency("full_aeb"), self._accel_msg(-1.0))[0])
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
+    self.safety.init_tests()
+    self._moving(False)
+    self.assertTrue(self._build(self._radar(active=False), self._accel_msg(-1.0))[0])
+    self.assertFalse(self._build(self._emergency("full_aeb", active=False), self._accel_msg(-1.0))[0])
 
   def test_the_hand_back_lasts_a_second_moving_and_through_a_standstill(self):
     self._engage()
@@ -989,6 +999,62 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
     self.assertTrue(self.safety.safety_redundancy_fault)
     self.setUp()  # clears the fault tearDown checks
+
+  # Parked race calibration (openpilot's raceprobed, MazdaSafetyFlags.RACE_PROBE): the race runs only parked with
+  # the radar's ACC off, where the PCM ignores the accel, and any in-range request may be sent there.
+  def _probe(self):
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
+    self.safety.init_tests()
+    self._speed(0)
+
+  def test_probe_slot(self):
+    plain = self.safety.safety_race_slot()
+    self._probe()
+    slot = self.safety.safety_race_slot()
+    self.assertTrue(slot.probe)
+    # the same race otherwise
+    fields = ("addr", "bus", "delay_us", "max_age_us", "period_us", "beacon_addr", "hold_addr", "hold_gap_us",
+              "hold_after_us", "hold_lead_us")
+    self.assertEqual([getattr(plain, f) for f in fields], [getattr(slot, f) for f in fields])
+
+  def test_probe_needs_the_race(self):
+    for param in (MazdaSafetyFlags.RACE_PROBE, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RACE_PROBE,
+                  MazdaSafetyFlags.LONG | MazdaSafetyFlags.RACE_PROBE,
+                  MazdaSafetyFlags.LONG | MazdaSafetyFlags.RADAR_RACE | MazdaSafetyFlags.RACE_PROBE):
+      with self.subTest(param=int(param)):
+        self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, param)
+        self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
+        self.assertFalse(self.safety.safety_a.setup.mazda_race_probe)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE)
+
+  def test_probe_races_only_parked_with_the_radar_off(self):
+    self._probe()
+    op = self._accel_msg(1.5)
+    built, out = self._build(self._radar(active=False, ctr=4), op)
+    self.assertTrue(built)
+    self.assertEqual(round(1.5 * 1024), self._accel_raw(out))
+    self.assertEqual(5, out[6] & 0xF)
+    # never the stop bits, even when openpilot's request carries them
+    _, out = self._build(self._radar(active=False), self._accel_msg(-1.0, stopping=True))
+    self.assertEqual((False, False, False), self._stop_bits(out))
+    for name, stock, msg, age_us in (("radar_on", self._radar(active=True), op, 0),
+                                     ("stale", self._radar(active=False), op, 60000),
+                                     ("out_of_range", self._radar(active=False), self._accel_msg(2.5), 0)):
+      with self.subTest(case=name):
+        self.assertFalse(self._build(stock, msg, age_us=age_us)[0])
+    # engaged changes nothing: the probe never races a frame the PCM would execute
+    self._engage()
+    self.assertFalse(self._build(self._radar(active=True), op)[0])
+    self.safety.set_controls_allowed(False)
+    self._moving(True)
+    self.assertFalse(self._build(self._radar(active=False), op)[0])
+
+  def test_probe_requests_need_no_engagement_parked(self):
+    self._probe()
+    self.assertTrue(self._tx(self._accel_msg(1.5)))
+    self.assertFalse(self._tx(self._accel_msg(2.5)))
+    self._moving(True)
+    self.assertFalse(self._tx(self._accel_msg(1.5)))
 
 
 class TestMazdaRadarTeardownSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafetyTest):

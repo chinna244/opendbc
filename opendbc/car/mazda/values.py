@@ -286,7 +286,9 @@ class MazdaSafetyFlags(IntFlag):
   # Longitudinal by racing the live radar's CRZ_INFO (mazda_race.h, mazda_race_build).
   RADAR_RACE = 8
   # 16 selected the race's bus hold (PCM_HOLD) until the race held on every PCM; the panda ignores it.
-  # 32 was the bench race calibration (removed); the panda ignores it.
+  # Parked race calibration (the Radar race test in Developer settings, raceprobed): the race runs only with
+  # the radar's ACC off and the car stopped. Never set by the car interface.
+  RACE_PROBE = 32
   # The angle EPS (MazdaFlags.ANGLE_EPS): 0x243 carries M1 angle frames only, checked against the
   # CX-5 2022 vehicle model and gated on the EPS's fresh 0x6B2.
   ANGLE = 64
