@@ -105,6 +105,8 @@ class CarControllerParams:
   RACE_SETTLE_T = 0.2             # s
   # The race's tight-turn hold (mazda_race.h): once the wheel is back inside TURN_HOLD_RES_ANGLE RES brings the
   # radar's own cruise back. The radar took a RES at 340 deg (route 00000032 t+272.7).
+  TURN_HOLD_ANGLE = 360.          # deg, MAZDA_TURN_HOLD_ANGLE: where the panda may start a hold
+  TURN_HOLD_SPEED = 5.            # m/s, MAZDA_TURN_HOLD_SPEED
   TURN_HOLD_RES_ANGLE = 300.      # deg
 
   CAM_LANEINFO_FRESH_T = 1.5   # longer than one ~2 Hz CAM_LANEINFO period
