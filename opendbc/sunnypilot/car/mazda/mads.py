@@ -318,8 +318,7 @@ class MadsCarController:
 
     On a TJA-declared car with MADS active and cruise fully off, or with openpilot steering and
     cruising under alpha long (radar held silent, or the radar race with cruise armed or engaged), the white-wheel TJA=2 state
-    is XORed into the camera's current payload (under the race: the panda's CRZ_CTRL copy instead, white_hud_frame),
-    but only onto an exact allowlisted idle base:
+    is XORed into the camera's current payload, but only onto an exact allowlisted idle base:
     TJA=2 is not display-only, the body reads the same frame. Outside the race every cruise interaction
     fails closed, and a white wheel HUD state that became unsafe is withdrawn immediately, outside
     the cadence.
@@ -331,9 +330,9 @@ class MadsCarController:
     # Alpha long engaged with openpilot owning cruise: openpilot steering and cruising carries the
     # white state too, and with it the dash's lane lines (routes 00000097 to 0000013e drew them only
     # from TJA=2 frames). Owned = the radar held silent (UDS, the radar teardown).
-    # Under the race the live radar's own CRZ_CTRL reaches the cluster. The radar sets its white bit (byte 4 0x20) from a
-    # TJA=2 frame (route 00000023 t=217-229), but runs its own CTS with it and cancels cruise, so under the race the white
-    # wheel is the panda's copy alone (white_hud_frame), which flickered before (routes 00000029, 0000002a). With
+    # Under the race the live radar's own CRZ_CTRL reaches the cluster, and the radar sets its white bit (byte 4 0x20) from
+    # this frame's TJA=2 (route 00000023 t=217-229, 20-40 ms after ours, seen with its cruise off). A white bit on the
+    # panda's copy alone alternated with the radar's own frame and the dash flickered (routes 00000029, 0000002a). With
     # cruise armed and not engaged the stock camera sends TJA=2 itself while openpilot steers (route 00000029 t=52-69).
     owned = self.radar_session.control_active and CS.radar_bus_healthy
     race_cruise = self.radar_race and CC_SP.mads.active and (CS.mrcc_armed_raw or CS.cruise_available or CS.cruise_enabled)
@@ -357,7 +356,7 @@ class MadsCarController:
     # synthesized ICBM set presses and openpilot's own cancel/resume.
     speed_buttons = (CS.resume_button or CS.accel_button or CS.decel_button or CS.distance_button or
                      CC_SP.intelligentCruiseButtonManagement.sendButton in BUTTONS or CC.cruiseControl.resume)
-    # Under the race a gap in the white decision is a dash gap. With cruise armed or engaged it
+    # Under the race the dash's white wheel is the radar's, so a TJA=2 gap is a dash gap. With cruise armed or engaged it
     # stays on through SET, RES, DISTANCE and the wheel's cancel, as the stock camera keeps TJA=2 through RES and cancel
     # (route 0000013d t=62.3, t=112.7/113.2), and through openpilot's cancel request, which is up for 2-4 frames each time
     # the brake ends cruise (routes 0000002d to 00000033). TJA, MRCC and CAN_OFF on the bus still withdraw it.
@@ -389,12 +388,8 @@ class MadsCarController:
     # Under the race the radar mirrors this frame's byte-3 low nibble into its own CRZ_CTRL, which reaches the dash:
     # the camera's 0x0C (cruise set above 40 mph) beside TJA=2 drew the wheel orange (route 0000002d, 2026-12-14).
     # The white wheel keeps the allowlisted base's zero nibble, what the dash got on old develop.
-    # Under the race the frame carries no TJA=2: the radar read it as CTS on and ran its own CTS rules, then cancelled
-    # cruise in tight turns (~390 deg, from route 0000002b) and hands-off on a straight (route 0000003c t=1019.9). The
-    # white wheel is the panda's alone (mazda_shadow_build ORs byte 4 0x20 into its CRZ_CTRL copy from
-    # create_lead_request); that copy alone flickered before (routes 00000029, 0000002a), accepted by the user 2026-12-16.
     if white and self.radar_race:
-      return alert[0], payload, alert[2]
+      return alert[0], dat, alert[2]
     return alert[0], with_camera_lane_keep(dat, fsc_raw if CS.cam_laneinfo_live else None), alert[2]
 
 

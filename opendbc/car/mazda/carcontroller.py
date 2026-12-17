@@ -548,8 +548,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     can_sends = []
     lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
-    # The white wheel: under the race only the panda's CRZ_CTRL copy carries it (mazda_shadow_build ORs it in only while
-    # lateral is allowed); our alert frame sends no TJA=2 to the radar (white_hud_frame). A change goes out at once.
+    # The white wheel: the live radar sets it in its own CRZ_CTRL from our TJA=2 frame (update_white_hud). The panda's
+    # copy carries it only while that frame does, so the radar's frames and the copies agree and the dash does not
+    # flicker (mazda_shadow_build ORs it in only while lateral is allowed). A change goes out at once.
     lkas_white = self.mads_white_hud_on_bus
     white_changed = lkas_white != self.race_white_requested
     if self.radar_race and (self.frame % CarControllerParams.LEAD_STEP == 0 or white_changed):

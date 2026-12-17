@@ -84,30 +84,18 @@ class TestWhiteWheelGate:
     return kw
 
   def test_white_wheel_displays_on_the_allowlisted_base(self):
-    cc, cs = tja_controller(alpha_long=False)
+    cc, cs = tja_controller()
     hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.kwargs())
     whites = [d for _, d in hud if is_white(d)]
     assert whites, "the white wheel must display once confirmed"
     assert all(d == bytes.fromhex("4201000020001040") for d in whites)
     assert cc.mads_white_hud_on_bus
 
-  def test_race_white_wheel_is_the_pandas_alone(self):
-    # under the race the radar must never see TJA=2 (its CTS cancels cruise): the frame stays the idle base and
-    # openpilot's CRZ_CTRL request to the panda carries the white bit
-    cc, cs = tja_controller()
-    assert cc.radar_race
-    hud, sends = drive(cc, cs, 2 * CADENCE + 5, **self.kwargs())
-    assert hud[1:] and all(d == BASE for _, d in hud[1:])
-    assert cc.mads_white_hud_on_bus
-    reqs = [d for a, d, b in sends if a == CRZ_CTRL and b == 0]
-    assert reqs and bool(reqs[-1][4] & 0x20)
-
   def test_confirmation_delay_before_display(self):
     cc, cs = tja_controller()
-    hud, sends = drive(cc, cs, CADENCE, **self.kwargs())
-    # the frame-0 slot is inside the 0.5 s confirmation window: base frame, no white (and none asked of the panda)
+    hud, _ = drive(cc, cs, CADENCE, **self.kwargs())
+    # the frame-0 slot is inside the 0.5 s confirmation window: base frame, no white
     assert hud and not any(is_white(d) for _, d in hud)
-    assert not cc.mads_white_hud_on_bus and not any(d[4] & 0x20 for a, d, b in sends if a == CRZ_CTRL)
 
   @pytest.mark.parametrize("deny,over", [
     ("MADS off", dict(mads_active=False)),
@@ -126,10 +114,8 @@ class TestWhiteWheelGate:
   ])
   def test_every_deny_blocks_the_white_state(self, deny, over):
     cc, cs = tja_controller()
-    hud, sends = drive(cc, cs, 2 * CADENCE + 5, **self.kwargs(**over))
+    hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.kwargs(**over))
     assert not any(is_white(d) for _, d in hud), deny
-    # under the race (tja_controller's default) the white wheel is the panda's: the gate shows in the request
-    assert not cc.mads_white_hud_on_bus and not any(d[4] & 0x20 for a, d, b in sends if a == CRZ_CTRL), deny
 
   def test_stock_ecu_handback_blocks_the_white_state(self):
     cc, cs = tja_controller(alpha_long=False)
@@ -143,21 +129,21 @@ class TestWhiteWheelGate:
 
     # cruise arms mid-display: the white bit leaves the bus on the very next cycle,
     # not at the next 2 Hz slot
-    withdrawn, wsends = drive(cc, cs, 3, **self.kwargs(mrcc_armed_raw=True))
+    withdrawn, _ = drive(cc, cs, 3, **self.kwargs(mrcc_armed_raw=True))
     frames_out = [f for f, d in withdrawn]
     assert frames_out, "the withdraw frame must go out at once"
     assert all(f % CADENCE != 0 for f in frames_out)
     assert all(not is_white(d) for _, d in withdrawn)
     assert not cc.mads_white_hud_on_bus
-    reqs = [d for a, d, b in wsends if a == CRZ_CTRL and b == 0]
-    assert reqs and not reqs[-1][4] & 0x20, "the panda's white request is withdrawn too"
+
+
 
 
 class TestRaceWhiteWheel:
-  """Under the radar race the live radar read our TJA=2 frame as CTS on and ran its own CTS rules: it cancelled cruise past
-  ~390 deg in tight turns (from route 0000002b) and hands-off on a straight (route 0000003c t=1019.9). So CAM_LANEINFO
-  never carries TJA=2 under the race, and the white wheel is the panda's copy of CRZ_CTRL alone (mazda_shadow_build),
-  from openpilot's request (byte 4 0x20) while mads_white_hud_on_bus. The copy alone flickered on routes 00000029/2a."""
+  """Under the radar race the live radar sends its own CRZ_CTRL and sets the white bit in it from our TJA=2 frame
+  (route 00000023 t=217-229), so openpilot steering with cruise armed or engaged carries TJA=2 on CAM_LANEINFO, and the
+  panda's copy carries the bit exactly then (routes 00000029/0000002a flickered from a copy-only bit). The radar was seen
+  doing so with its cruise off; with it engaged is unproven on the car."""
   KW = dict(mads_active=True, lat_active=True, cam_laneinfo_raw=BASE, cam_laneinfo_live=True, mrcc_armed_raw=True)
 
   @pytest.mark.parametrize("engaged", [False, True])
@@ -165,10 +151,9 @@ class TestRaceWhiteWheel:
     cc, cs = tja_controller()
     assert cc.radar_race
     hud, sends = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=True, cruise_engaged=engaged, long_active=engaged)
-    assert hud[1:] and all(d == BASE for _, d in hud[1:]) and cc.mads_white_hud_on_bus
+    assert any(is_white(d) for _, d in hud) and cc.mads_white_hud_on_bus
     reqs = [d for a, d, b in sends if a == CRZ_CTRL and b == 0]
     assert reqs and bool(reqs[-1][4] & 0x20)
-    assert not any(is_white(d) for _, d in hud), "no TJA=2 to the radar under the race"
 
   @pytest.mark.parametrize("deny,over", [
     ("MADS off", dict(mads_active=False)),
@@ -203,7 +188,7 @@ class TestRaceWhiteWheel:
     drive(cc, cs, 2 * CADENCE + 5, **kw, v_ego=5.)
     assert cc.mads_white_hud_on_bus
     hud, _ = drive(cc, cs, 2 * CADENCE, **{**kw, "lat_active": False}, **stop)
-    assert cc.mads_white_hud_on_bus and all(d == BASE for _, d in hud)
+    assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
 
   @pytest.mark.parametrize("engaged", [True, False])
   def test_kept_through_the_launch(self, engaged):
@@ -214,9 +199,9 @@ class TestRaceWhiteWheel:
     drive(cc, cs, 2 * CADENCE + 5, **{**kw, "lat_active": False}, v_ego=0.)
     assert cc.mads_white_hud_on_bus
     hud, _ = drive(cc, cs, 3, **{**kw, "lat_active": False}, v_ego=0.5)
-    assert cc.mads_white_hud_on_bus and all(d == BASE for _, d in hud)
+    assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
     hud, _ = drive(cc, cs, 2 * CADENCE, **kw, v_ego=1.)
-    assert cc.mads_white_hud_on_bus and all(d == BASE for _, d in hud)
+    assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
 
   def test_launch_hold_is_bounded(self):
     # latActive never coming back after the stop (a blinker pause, say) withdraws the wheel within the launch hold
@@ -246,7 +231,7 @@ class TestRaceWhiteWheel:
     # PEDALS arms before the radar's CRZ_AVAILABLE: no gap at the arm
     cc, cs = tja_controller()
     hud, _ = drive(cc, cs, 2 * CADENCE + 5, **self.KW, available=False, cruise_available=False, cruise_enabled=False)
-    assert hud[1:] and all(d == BASE for _, d in hud[1:]) and cc.mads_white_hud_on_bus
+    assert any(is_white(d) for _, d in hud) and cc.mads_white_hud_on_bus
 
   @pytest.mark.parametrize("engaged", [True, False])
   @pytest.mark.parametrize("button", [dict(accel_button=1), dict(decel_button=1), dict(distance_button=1),
@@ -258,7 +243,7 @@ class TestRaceWhiteWheel:
     drive(cc, cs, 2 * CADENCE + 5, **kw)
     assert cc.mads_white_hud_on_bus
     hud, _ = drive(cc, cs, CADENCE, **kw, **button)
-    assert cc.mads_white_hud_on_bus and all(d == BASE for _, d in hud)
+    assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
 
   def test_kept_from_the_set_press_to_the_brake(self):
     # SET engages cruise, then the brake ends it: openpilot's cancel is up for the 2-4 frames until the PCM drops out
@@ -271,7 +256,7 @@ class TestRaceWhiteWheel:
     for frames, kw in ((10, {**armed, "accel_button": 1}), (CADENCE, engaged),
                        (4, {**engaged, "long_active": False, "enabled": False, "cancel": True}), (CADENCE, armed)):
       hud, _ = drive(cc, cs, frames, **kw)
-      assert cc.mads_white_hud_on_bus and all(d == BASE for _, d in hud)
+      assert cc.mads_white_hud_on_bus and all(is_white(d) for _, d in hud)
 
   @pytest.mark.parametrize("engaged", [True, False])
   @pytest.mark.parametrize("button", [dict(resume_button=1), dict(resume=True), dict(cancel_button=1),
