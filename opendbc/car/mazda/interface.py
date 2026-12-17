@@ -154,8 +154,6 @@ class CarInterface(CarInterfaceBase):
     raw, received = self.CS.cam_laneinfo_raw, False
     button_received = False
     race_accels = []
-    race_in_cruise = False  # a race frame in cruise over a radar frame out of it: the panda's tight-turn hold
-    radar_off = self.CS.race_radar_off  # the radar's last frame, which may have come in the last update
     angle_fb = self.CS.angle_fb if self.CS.angle_eps else None
     own = 0
     for _t, frames in can_packets:
@@ -171,9 +169,6 @@ class CarInterface(CarInterfaceBase):
           self.CS.epb_raw = bytes(dat)
         elif addr == 0x21B and src == 128 and len(dat) == 8:
           race_accels.append(crz_info_accel(bytes(dat)))
-          race_in_cruise |= radar_off and bool(dat[4] & 0x02)  # ACC_ACTIVE
-        elif addr == 0x21B and src == 0 and len(dat) == 8:
-          radar_off = not dat[4] & 0x02
         # the angle EPS's telemetry, checked frame by frame (angle.AngleFeedback): kept out of the parser
         elif angle_fb is not None and src == 0 and addr in (FB_FAST_ADDR, FB_SLOW_ADDR):
           angle_fb.add_frame(addr, bytes(dat), _t)
@@ -181,8 +176,6 @@ class CarInterface(CarInterfaceBase):
         elif angle_fb is not None and src == 128 and addr == LKAS_ADDR and len(dat) == 8 and decode_m1(dat)["marker"] == MARKER:
           own += 1
     self.CS.race_frames_this_update = race_accels
-    self.CS.race_radar_off = radar_off
-    self.CS.race_in_cruise_age = 0 if race_in_cruise else self.CS.race_in_cruise_age + 1
     self.CS.cam_laneinfo_raw = raw
     self.CS.angle_own_frames = own
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
