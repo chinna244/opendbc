@@ -97,6 +97,10 @@ class CarControllerParams:
   # 17 race drives on five PCMs took the radar's command only under gas (when the panda still
   # stopped racing for a press), at cruise-off and as the race starts, so nothing is counted until
   # RACE_SETTLE_T after the race's start: the echo trails it by up to 110 ms.
+  # The measurement of the PCM's read (panda race_cal.h): the request's accel, a deceleration only
+  RACE_READ_ACCEL_MAX = -0.2      # m/s2
+  RACE_READ_ACCEL_MIN = -1.4
+  RACE_READ_ACCEL_STEP = 0.08
   RACE_ECHO_TOL = 0.1             # m/s2
   RACE_ECHO_WINDOW_T = 0.15       # s
   RACE_RADAR_TAKEN = 5            # echo frames
