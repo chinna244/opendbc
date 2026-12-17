@@ -93,8 +93,10 @@ def test_race_white_wheel_never_carries_the_camera_nibble():
     assert cc.radar_race
     frames = hud(cc, cs, mads_active=True, cam_laneinfo_raw=with_b3(BASE, b3), cam_laneinfo_live=True,
                  available=False, mrcc_armed_raw=False)
-    white = [f for f in frames if f[4] & 0x20]
-    assert white and all(f == bytes.fromhex("4201000020001040") for f in white), (hex(b3), [f.hex() for f in frames])
+    # under the race the white wheel is the panda's and the frame carries no TJA=2: the idle base, zero nibble
+    assert cc.mads_white_hud_on_bus
+    late = frames[1:]
+    assert late and all(f == bytes.fromhex("4201000000001040") for f in late), (hex(b3), [f.hex() for f in frames])
 
 
 def test_race_non_white_frame_still_carries_the_camera_nibble():
@@ -111,5 +113,6 @@ def test_race_white_wheel_with_cruise_engaged_drops_the_camera_0x0c():
   frames = hud(cc, cs, mads_active=True, lat_active=True, enabled=True, mrcc_armed_raw=True, available=True,
                cruise_engaged=True, cruise_enabled=True, long_active=True,
                cam_laneinfo_raw=with_b3(BASE, 0x0C), cam_laneinfo_live=True)
-  white = [f for f in frames if f[4] & 0x20]
-  assert white and all(f[3] & 0x0F == 0 for f in white), [f.hex() for f in frames]
+  assert cc.mads_white_hud_on_bus
+  assert not any(f[4] & 0x20 for f in frames), [f.hex() for f in frames]
+  assert frames[1:] and all(f[3] & 0x0F == 0 for f in frames[1:]), [f.hex() for f in frames]
