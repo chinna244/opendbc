@@ -303,7 +303,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
   def turn_hold_resume(self, CC, CS) -> bool:
     """RES for the radar that cancelled its cruise in a tight turn (mazda_race.h): once the wheel is back and the
     radar takes a set, a 0.2 s press each second. Not at a standstill, where RES is the driver's launch."""
-    ready = CS.turn_hold and CS.turn_hold_confirmed and CC.enabled and CS.radar_set_allowed and not CS.out.standstill and \
+    ready = CS.turn_hold and CC.enabled and CS.radar_set_allowed and not CS.out.standstill and \
             abs(CS.out.steeringAngleDeg) < CarControllerParams.TURN_HOLD_RES_ANGLE
     self.turn_hold_res_frames = self.turn_hold_res_frames + 1 if ready else 0
     return ready and (self.turn_hold_res_frames - 1) % 100 < 20

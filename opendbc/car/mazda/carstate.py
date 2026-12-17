@@ -33,7 +33,6 @@ RACE_RADAR_TAKEN_WINDOW_FRAMES = round(CarControllerParams.RACE_RADAR_TAKEN_WIND
 RACE_FREEZE_FRAMES = round(CarControllerParams.RACE_FREEZE_T / DT_CTRL)
 RACE_SETTLE_FRAMES = round(CarControllerParams.RACE_SETTLE_T / DT_CTRL)
 RACE_LIVE_FRAMES = 3
-TURN_HOLD_BTN_FRAMES = int(0.5 / DT_CTRL)  # MAZDA_TURN_HOLD_BTN_US
 # Radar teardown (MazdaFlags.RADAR_TEARDOWN).
 FSC_SETTLE_FRAMES = int(CarControllerParams.FSC_SETTLE_T / DT_CTRL)
 STOCK_RADAR_ALIVE_FRAMES = int(CarControllerParams.STOCK_RADAR_ALIVE_T / DT_CTRL)
@@ -138,9 +137,6 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # still in cruise after a hold ended, which the controller cancels.
     self.race_in_cruise_age = RACE_LIVE_FRAMES
     self.race_radar_off = False
-    self.turn_hold_confirmed = False
-    self.turn_hold_wait = 0
-    self.turn_hold_btn_age = TURN_HOLD_BTN_FRAMES
     self.turn_hold = False
     self.turn_hold_orphan = False
     self.radar_set_allowed = False
@@ -312,25 +308,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     radar_active = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1
     pcm_active = cp.vl["PEDALS"]["ACC_ACTIVE"] == 1
     btns = cp.vl["CRZ_BTNS"]
-    pressed = any(btns[s] == 1 for s in ("CAN_OFF", "CANCEL", "MODE_X", "MODE_Y"))
-    # a press counts as long as the panda counts it (MAZDA_TURN_HOLD_BTN_US)
-    self.turn_hold_btn_age = 0 if pressed else self.turn_hold_btn_age + 1
-    driver_off = ret.brakePressed or self.turn_hold_btn_age < TURN_HOLD_BTN_FRAMES
-    live = not radar_active and pcm_active and not driver_off
-    racing = live and self.race_in_cruise_age < RACE_LIVE_FRAMES
+    driver_off = ret.brakePressed or any(btns[s] == 1 for s in ("CAN_OFF", "CANCEL", "MODE_X", "MODE_Y"))
+    racing = self.race_in_cruise_age < RACE_LIVE_FRAMES and pcm_active and not driver_off
     held = self.turn_hold
-    if not live:
-      self.turn_hold, self.turn_hold_confirmed, self.turn_hold_wait = False, False, 0
-    elif racing and (held or self.cruise_enabled):
-      self.turn_hold = self.turn_hold_confirmed = True
-    elif not self.turn_hold_confirmed and self.cruise_enabled and self.turn_hold_wait < RACE_LIVE_FRAMES and \
-         abs(ret.steeringAngleDeg) >= CarControllerParams.TURN_HOLD_ANGLE and ret.vEgoRaw < CarControllerParams.TURN_HOLD_SPEED:
-      # only where the panda may hold (mazda_turn_hold_may_start)
-      # the radar's cancel can come in an update ahead of the panda's first held frame: wait for it, not disengage
-      self.turn_hold = True
-      self.turn_hold_wait += 1
-    else:
-      self.turn_hold = False
+    self.turn_hold = not radar_active and racing and (held or self.cruise_enabled)
     self.turn_hold_orphan = not radar_active and pcm_active and not self.turn_hold and (held or self.turn_hold_orphan)
     self.radar_set_allowed = cp.vl["CRZ_INFO"]["ACC_SET_ALLOWED"] == 1
 
