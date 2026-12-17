@@ -134,6 +134,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.race_echo_stale = False
     self.race_stale_frames = 0
     self.race_settled_frames = 0
+    # why update_race says the race is lost, for the log (cereal RaceLost): none, inhibit, radarTaken or frozen
+    self.race_lost_cause = "none"
 
     # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar is silenced over UDS and openpilot stands
     # in for it, so cruise state comes from PEDALS and engagement waits on a guard that the radar is
@@ -317,8 +319,11 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     if not racing:
       self.race_radar_taken.clear()
 
-    lost = sum(self.race_radar_taken) >= CarControllerParams.RACE_RADAR_TAKEN or self.race_stale_frames >= RACE_FREEZE_FRAMES
-    return cp.vl["CRZ_EVENTS"]["CRUISE_INHIBIT"] == 1 or lost
+    inhibit = cp.vl["CRZ_EVENTS"]["CRUISE_INHIBIT"] == 1
+    taken = sum(self.race_radar_taken) >= CarControllerParams.RACE_RADAR_TAKEN
+    frozen = self.race_stale_frames >= RACE_FREEZE_FRAMES
+    self.race_lost_cause = "inhibit" if inhibit else "radarTaken" if taken else "frozen" if frozen else "none"
+    return inhibit or taken or frozen
 
   def update_lkas_arming(self, lkas_setting_invalid: bool) -> None:
     # Armed on the setting's return (self.lkas_setting_invalid is still last frame's) until the EPS
