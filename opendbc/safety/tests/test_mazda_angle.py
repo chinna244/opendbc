@@ -10,7 +10,7 @@ mazda_angle.h, MAZDA_PARAM_ANGLE: the angle EPS (wire protocol M1, opendbc car/m
 0x243 carries M1 angle frames only. STANDBY must carry the wheel angle; DRIVE is checked against the
 CX-5 2022 vehicle model at speed - 1 m/s (3.6 m/s^2, 3.6 m/s^3), 250 deg/s, the EPS's 470 deg cap, and is
 gated on telemetry layout 4: the latest fresh 0x6B2 (the second of an unbroken counter sequence or later;
-counter 0 starts one, next(c) = c % 15 + 1) at most 36 ms old, showing ARMED, REF_LATCHED and no FAULT, and
+counter 0 starts one, next(c) = c % 15 + 1) at most 48 ms old, showing ARMED, REF_LATCHED and no FAULT, and
 no later good 0x6B2 with any of them wrong or with counter 0; a 0x6B3 IDENT page with a listed (BUILD, CAL_ID) pair
 ((0x0A, 0xF272) revision 2.5.3 r5, (0x0C, 0x7D80) revision 2.6.x r8n), and no 0x6B3 this mode does not speak (sticky); and a fresh
 0x082.
@@ -506,14 +506,14 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertFalse(self._gate_case(lambda: (self._slow(), [self._fast_ctr(c) for c in (14, 15, 0)])))
 
   def test_gate_counter_wrap_keeps_the_streak(self):
-    # 15 -> 1 continues the sequence: two frames after the wrap, 20 ms apart, keep DRIVE fresh once the frame at 15 is past
-    # its 36 ms. Read as a break (a 16-count or 0..15 counter), 1 would start the streak over and 2 alone is not enough
+    # 15 -> 1 continues the sequence: two frames after the wrap, 25 ms apart, keep DRIVE fresh once the frame at 15 is past
+    # its 48 ms. Read as a break (a 16-count or 0..15 counter), 1 would start the streak over and 2 alone is not enough
     def frames(before, after):
       self._slow()
       for c in before:
         self._fast_ctr(c)
       for c in after:
-        self._advance(20000)
+        self._advance(25000)
         self._rx(self._angle_meas_msg(0))
         self._fast_ctr(c)
     self.assertTrue(self._gate_case(lambda: frames((13, 14, 15), (1, 2))))
@@ -525,7 +525,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
 
   def test_gate_counter_jump(self):
     # [F9] the receiver contract: a jumped frame (flags right) counts for nothing, either way. The last fresh
-    # frame keeps its 36 ms; two continuous frames after the jump are needed before one is fresh again.
+    # frame keeps its 48 ms; two continuous frames after the jump are needed before one is fresh again.
     for skipped in (2, 7, 13):
       def jumped(skipped=skipped, extra=0, gap=12000):
         self._arm()
@@ -540,19 +540,19 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
           else:
             self._fast()
       self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 0, 12000)), skipped)
-      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 0, 36000)), skipped)
-      self.assertFalse(self._gate_case(lambda skipped=skipped: jumped(skipped, 0, 36001)), skipped)
+      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 0, 48000)), skipped)
+      self.assertFalse(self._gate_case(lambda skipped=skipped: jumped(skipped, 0, 48001)), skipped)
       # the first continuous frame after the jump is not fresh either: the last fresh one is 2 x 12 ms old ...
       self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 1, 12000)), skipped)
-      # ... 2 x 18 ms: still the old frame's window; 2 x 18.5 ms: past it
-      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 1, 18000)), skipped)
-      self.assertFalse(self._gate_case(lambda skipped=skipped: jumped(skipped, 1, 18500)), skipped)
+      # ... 2 x 24 ms: still the old frame's window; 2 x 24.5 ms: past it
+      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 1, 24000)), skipped)
+      self.assertFalse(self._gate_case(lambda skipped=skipped: jumped(skipped, 1, 24500)), skipped)
       # the second is fresh again, whatever the gaps
-      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 2, 18500)), skipped)
+      self.assertTrue(self._gate_case(lambda skipped=skipped: jumped(skipped, 2, 24500)), skipped)
 
   def test_gate_one_lost_frame_is_kept(self):
     # first drive (route 00000156): the EPS drops a telemetry pair about every 4 s. One missed 0x6B2 in an
-    # established sequence keeps it: the frame after the gap is fresh and renews the 36 ms window
+    # established sequence keeps it: the frame after the gap is fresh and renews the 48 ms window
     def lost(check_at_ms, frames=((24, 2), (36, 1), (48, 1))):
       self._arm()                                     # last fresh frame at t = 0
       c = self.fb_ctr
@@ -570,19 +570,20 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self._rx(self._angle_meas_msg(0))
     for at, ok in ((24, True), (36, True), (40, True), (47.9, True), (48, True)):
       self.assertEqual(ok, self._gate_case(lambda at=at: lost(at)), at)
-    # the frame after the gap carries its own 36 ms: nothing after it, gone at 24 + 36 ms
+    # the frame after the gap carries its own 48 ms: nothing after it, gone at 24 + 48 ms
     only = ((24, 2),)
-    self.assertTrue(self._gate_case(lambda: lost(60, only)))
-    self.assertFalse(self._gate_case(lambda: lost(60.001, only)))
+    self.assertTrue(self._gate_case(lambda: lost(72, only)))
+    self.assertFalse(self._gate_case(lambda: lost(72.001, only)))
     # the last fresh frame's window still ends on time when the frame after the gap is late
-    self.assertFalse(self._gate_case(lambda: lost(36.001, ((37, 2),))))
+    self.assertFalse(self._gate_case(lambda: lost(48.001, ((49, 2),))))
     # and a frame after the gap that comes too late does not reopen it: two continuous frames do
-    self.assertFalse(self._gate_case(lambda: lost(37, ((37, 2),))))
-    self.assertFalse(self._gate_case(lambda: lost(49, ((37, 2), (49, 1)))))
-    self.assertTrue(self._gate_case(lambda: lost(61, ((37, 2), (49, 1), (61, 1)))))
+    self.assertFalse(self._gate_case(lambda: lost(49, ((49, 2),))))
+    self.assertFalse(self._gate_case(lambda: lost(61, ((49, 2), (61, 1)))))
+    self.assertTrue(self._gate_case(lambda: lost(73, ((49, 2), (61, 1), (73, 1)))))
 
   def test_gate_two_lost_frames_in_a_row_lapse(self):
-    # a second miss straight after the first is a jump: no freshness from it, the first one's window runs out
+    # a second miss straight after the first is a jump: no freshness from it, nor from a third, and the first one's
+    # window runs out before two continuous frames make one fresh again
     def lost2(check_at_ms, frames):
       self._arm()
       c = self.fb_ctr
@@ -598,8 +599,8 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._fast_ctr(c)
       self._advance(round((check_at_ms - t) * 1000))
       self._rx(self._angle_meas_msg(0))
-    twice = ((24, 2), (48, 2), (60, 1), (72, 1))
-    for at, ok in ((48, True), (60, True), (60.001, False), (71.9, False), (72, True)):
+    twice = ((24, 2), (48, 2), (72, 2), (84, 1), (96, 1))
+    for at, ok in ((48, True), (72, True), (72.001, False), (95.9, False), (96, True)):
       self.assertEqual(ok, self._gate_case(lambda at=at: lost2(at, twice)), at)
     # a continuous frame in between: both misses are single ones
     apart = ((24, 2), (36, 1), (60, 2), (72, 1))
@@ -617,7 +618,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._advance(4000)
         self._rx(self._angle_meas_msg(0))
         self._fast_ctr(c)
-      self._advance(24000)                            # 40 ms after the last fresh frame, 24 ms after the last one
+      self._advance(36000)                            # 52 ms after the last fresh frame, 36 ms after the last one
       self._rx(self._angle_meas_msg(0))
     self.assertFalse(self._gate_case(after_jump))
 
@@ -650,7 +651,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._restart(), self._fast_ctr(1), self._fast_ctr(3))))
 
   def test_gate_counter_repeated(self):
-    # a repeated counter is a jump: no freshness, none taken away; aged past 36 ms it is gone
+    # a repeated counter is a jump: no freshness, none taken away; aged past 48 ms it is gone
     def repeated(n, gap):
       self._arm()
       for _ in range(n):
@@ -658,8 +659,8 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
         self._rx(self._angle_meas_msg(0))
         self._fast_ctr(self.fb_ctr)
     for n in (1, 3):
-      self.assertTrue(self._gate_case(lambda n=n: repeated(n, 36000 // n)), n)
-      self.assertFalse(self._gate_case(lambda n=n: repeated(n, 36000 // n + 1)), n)
+      self.assertTrue(self._gate_case(lambda n=n: repeated(n, 48000 // n)), n)
+      self.assertFalse(self._gate_case(lambda n=n: repeated(n, 48000 // n + 1)), n)
 
   def test_gate_restart_two_zeros(self):
     # revision 2.2: a run starts with two counter-0 frames; neither is fresh, the counter-1 frame after them is
@@ -717,8 +718,9 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self.assertFalse(self._gate_case(stream), kw)
 
   def test_gate_stale_armed(self):
-    # the latest fresh 0x6B2 no older than three 0x6B2 periods: 36 ms
-    for age, ok in ((36000, True), (36001, False), (50000, False)):
+    # the latest fresh 0x6B2 no older than four 0x6B2 periods: 48 ms. Not three: the radar race's bus holds can
+    # delay 0x6B2 a couple of ms past 36 ms (37.8 ms on drive 00000202)
+    for age, ok in ((36001, True), (37800, True), (47900, True), (48000, True), (48001, False), (50000, False)):
       def aged(age=age):
         self._arm()
         self._rx(self._angle_meas_msg(0))
@@ -966,14 +968,14 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
 
   def test_gate_refused_closing_frame(self):
     # a closing 0x6B2 can_transmit refused never reaches the panda: the last armed frame keeps DRIVE for its
-    # 36 ms and no longer (protocol_m1.md 3.3; the EPS itself needs a STANDBY after any disarm)
-    for age, ok in ((4000, True), (36000, True), (36001, False)):
+    # 48 ms and no longer (protocol_m1.md 3.3; the EPS itself needs a STANDBY after any disarm)
+    for age, ok in ((4000, True), (48000, True), (48001, False)):
       def refused(age=age):
         self._arm()
         self._advance(age)
         self._rx(self._angle_meas_msg(0))
       self.assertEqual(ok, self._gate_case(refused), age)
-    # the next frame that does arrive is one missed frame on: armed and inside the last armed frame's 36 ms it
+    # the next frame that does arrive is one missed frame on: armed and inside the last armed frame's 48 ms it
     # is fresh (the EPS cannot have re-armed without a STANDBY), past them it reopens nothing, and it ends DRIVE
     # at once if it is not armed
 
@@ -984,7 +986,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self._fast_ctr(angle.next_counter(angle.next_counter(self.fb_ctr)), armed=armed)
     self.assertFalse(self._gate_case(lambda: after(False, 24000)))
     self.assertTrue(self._gate_case(lambda: after(True, 24000)))
-    self.assertFalse(self._gate_case(lambda: after(True, 36001)))
+    self.assertFalse(self._gate_case(lambda: after(True, 48001)))
 
   def test_gate_meas_freshness(self):
     for age, ok in ((50000, True), (50001, False)):

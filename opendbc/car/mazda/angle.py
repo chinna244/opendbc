@@ -218,11 +218,11 @@ MIN_STEER_SPEED = 0.
 
 # ---- timing ----
 # The car side's age limit on the latest fresh 0x6B2, in host time (the CAN batch times card gets). The
-# panda enforces the spec's three 0x6B2 periods (36 ms, MAZDA_ANGLE_FB_MAX_AGE) on its own MCU clock, at
-# RX interrupt and TX hook, so host delivery jitter cannot reach it. Host-side delivery jitters by up to
-# 43 ms on a comma device (honda_review RESPONSE 5), where a 32 ms window tripped 5-26 times a minute; so
-# this side only keeps DRIVE off when telemetry has really stopped and leaves the 36 ms to the panda. A
-# DRIVE the panda refuses in between ends DRIVE here too (drive_rejected).
+# panda enforces four 0x6B2 periods (48 ms, MAZDA_ANGLE_FB_MAX_AGE: the spec's three, plus one for the radar
+# race's bus holds) on its own MCU clock, at RX interrupt and TX hook, so host delivery jitter cannot reach it.
+# Host-side delivery jitters by up to 43 ms on a comma device (honda_review RESPONSE 5), where a 32 ms window
+# tripped 5-26 times a minute; so this side only keeps DRIVE off when telemetry has really stopped and leaves
+# the 48 ms to the panda. A DRIVE the panda refuses in between ends DRIVE here too (drive_rejected).
 FB_HOST_MAX_AGE_S = 0.1
 FB_STREAK = 2               # continuous 0x6B2 a fresh one needs after a jump; counter 0 counts as the first
 STANDBY_HOLD_FRAMES = 5     # STANDBY frames with ARMED and NO_REQUEST before any DRIVE: an extra on top of ARMED

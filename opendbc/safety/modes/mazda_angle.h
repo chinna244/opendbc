@@ -17,8 +17,10 @@
 #define MAZDA_ANGLE_MODE_STANDBY 1U
 #define MAZDA_ANGLE_MODE_DRIVE   2U
 #define MAZDA_ANGLE_MAX          4700    // 0.1 deg: the EPS's absolute cap
-// DRIVE needs a fresh 0x6B2 no older than three of its periods (3 x 12 ms) and a 0x082 (every 15 ms)
-#define MAZDA_ANGLE_FB_MAX_AGE   36000U  // us
+// DRIVE needs a fresh 0x6B2 no older than four of its periods (4 x 12 ms) and a 0x082 (every 15 ms). Three would
+// do on a quiet bus, but the radar race's bus holds can delay 0x6B2, the lowest-priority ID, a couple of ms past
+// three periods (37.8 ms worst over 12,888 holds, drive 00000202). The EPS drops a stale command after 100 ms.
+#define MAZDA_ANGLE_FB_MAX_AGE   48000U  // us
 #define MAZDA_ANGLE_MEAS_MAX_AGE 50000U  // us
 // 0x202 ENGINE_DATA is the EPS's speed source as well as the panda's (spec22 ERRATA E4): if it stops, both hold the
 // last speed, the EPS for about 1 s, the generic rx check for 1-2 s. 100 Hz, so 50 ms is five periods: one or two
@@ -133,7 +135,7 @@ static void mazda_angle_rx_unchecked(const CANPacket_t *msg) {
       // The receiver contract: DRIVE rests on the latest fresh frame (far enough into an unbroken sequence) and
       // its flags. A counter 0 drops it, and so does any good frame with ARMED 0, REF_LATCHED 0 or FAULT 1, in
       // sequence or not (the contract names ARMED 0 only). A frame out of sequence with its flags right adds no
-      // freshness and takes none away: the last fresh frame keeps its 36 ms.
+      // freshness and takes none away: the last fresh frame keeps its 48 ms.
       if ((counter == MAZDA_ANGLE_CTR_RESTART) || !armed || !ref_latched || fault) {
         safety.mazda_angle_fb_ok = false;
       } else if (safety.mazda_angle_fb_streak >= MAZDA_ANGLE_FB_STREAK) {

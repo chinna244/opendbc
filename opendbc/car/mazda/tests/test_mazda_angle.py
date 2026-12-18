@@ -418,14 +418,14 @@ class TestFeedback:
     assert fb.ready
 
   def test_host_window_covers_the_jitter(self):
-    # the panda's 36 ms is on its own clock; the host's window must not trip on 43 ms of delivery jitter
+    # the panda's 48 ms is on its own clock; the host's window must not trip on 43 ms of delivery jitter
     # (honda_review RESPONSE 5) on top of it, and is no tighter rule: the panda still decides
     import re
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../safety/modes/mazda_angle.h")) as f:
       m = re.search(r"#define MAZDA_ANGLE_FB_MAX_AGE\s+(\d+)U", f.read())
     assert m is not None
     max_age_us = int(m.group(1))
-    assert max_age_us == 3 * 12000
+    assert max_age_us == 4 * 12000
     assert angle.FB_HOST_MAX_AGE_S * 1e6 >= max_age_us + 43000
 
   def test_bad_checksum_ignored(self):
@@ -569,9 +569,9 @@ class TestJitter:
     assert out[engaged][0] < 3000.
     assert all(r[2] and r[3] for r in out[engaged:]), [r for r in out[engaged:] if not (r[2] and r[3])][:3]
     assert max(r[1] for r in out) == 5 and max(b[0] - a[0] for a, b in zip(out, out[1:], strict=False)) >= 45.
-    # a host-clock rule at the panda's 36 ms would have tripped: updates carrying a 0x6B2 lie further apart
+    # a host-clock rule at the panda's 48 ms would have tripped: updates carrying a 0x6B2 lie further apart
     with_fb = [r[0] for r in out if r[4]]
-    assert max(b - a for a, b in zip(with_fb, with_fb[1:], strict=False)) > 36.
+    assert max(b - a for a, b in zip(with_fb, with_fb[1:], strict=False)) > 48.
 
   def test_telemetry_that_stops_still_goes_stale(self):
     out = self._drive(1, 10., stop_at=8.)
@@ -583,7 +583,7 @@ class TestJitter:
 
 
 EPS_TICK_MS = 4
-FB_MAX_AGE_MS = 36   # three 0x6B2 periods
+FB_MAX_AGE_MS = 48   # four 0x6B2 periods
 
 
 # ---- sender ----
