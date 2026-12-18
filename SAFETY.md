@@ -96,6 +96,23 @@ follows. The frame it sends is the radar's idle frame with that accel: ACC_ACTIV
 | It is never a command, and a command never races an idle frame. | `test_a_calibration_request_is_never_a_command` |
 | The idle-frame check needs the race, the radar's cruise off and a standstill. | `test_race_idle` |
 
+A frame sent late must not still be waiting when the radar's next frame starts: two senders of one ID that differ in
+their data are a bit error, and both send again together until the panda is error passive (the owner's drive 00000200:
+17 bit errors at a time, transmit error count 127, during the measurement). The panda takes its frame back before the
+earliest that the radar's next frame can start, 1 ms ahead of the earliest it has started so far, and does not place
+one where it could not be done by then. That holds for a frame left over when the measurement ends. A drop that is
+already due is done at once: the timer does not match a compare value it has passed.
+
+An answer moves the hold when nothing was known, when it is the read in use, when it is the last stop's answer, or when
+it is one of the four reads a Mitsubishi PCM can have. Any other answer is reported and waits for a second stop to agree.
+A read the radar's own frame covers cannot be placed by a late frame, on either side of it. When the echo followed ours
+everywhere else and exactly one of the four reads is in that stretch, that read is the answer; with none, the stretch is
+held for as it is. A PCM whose answers move with the radar's frame checks every frame and is not held for, and stays so.
+These are panda rules (`race_cal.h`), tested in panda's `tests/test_race_cal.py`
+(`test_ours_is_never_pending_as_the_radars_next_frame_starts`, `test_a_read_at_the_radars_frame_is_the_slots_read_there`,
+`test_one_answer_off_the_slots_reads_moves_no_hold`). They decide when a measuring frame is sent and where the hold is;
+what a race frame holds is safety's, as above.
+
 Until the read is measured, or handed over from an earlier drive (request 0xad, which only places the hold), openpilot
 sends no accel requests, so nothing is raced and the radar's own cruise has the car. `mazda_race_echo` (one copy) reads
 the echo; it places the hold and decides nothing that is sent. A lost race moves the read as a backstop (`race_read.h`).
