@@ -449,6 +449,8 @@ typedef struct {
   uint32_t mazda_angle_fb_ts;         // last 0x6B2 that allowed DRIVE
   uint32_t mazda_angle_meas_ts;       // last 0x082 with a good checksum
   uint32_t mazda_angle_speed_ts;      // last 0x202 ENGINE_DATA (angle mode)
+  uint32_t mazda_angle_fb_addr;       // the fast feedback ID of the current sequence (0x219 or 0x6B2; 0 = none)
+  uint32_t mazda_angle_fb_want;       // the fast feedback ID of the build the last good IDENT page named (0 = none yet)
   uint8_t mazda_angle_fb_counter;     // last good 0x6B2's counter
   uint8_t mazda_angle_fb_streak;      // unbroken 0x6B2 sequence up to it, counter 0 counting as one (max 2)
   bool mazda_angle_fb_skipped;       // the last good 0x6B2 came after one missed frame
