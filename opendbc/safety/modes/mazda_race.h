@@ -220,6 +220,14 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
 #define MAZDA_RACE_READS_US {19016U, 4016U, 9016U, 14016U}
 // CRZ_EVENTS byte 3 is the ACCEL_CMD the PCM stored at its last read, 1/31.75 m/s2 a bit from -4 (PX2G 0x091712EC).
 #define MAZDA_CRZ_EVENTS 0x21fU
+// Frames whose order the hold keeps: the PCM's CRZ_EVENTS, which goes out on its 5 ms transmit tick after the burst,
+// and the DSC's answer to its brake request (NEW_MSG_33, 0x21E). Both are above the hold's ID. The radar reads them on
+// its own schedule: a hold timed to a read just after 0x21F's tick pushed it behind the radar's frame on some cycles and
+// not on others, and the radar ended cruise with FCW_ALARM 6 within 0.7-2 s of that (PW67-188K2-E, read 6.2 ms after
+// 0xFD, route ff7df7d6f9c3403b/00000043, 2026-12-18; twice in 57 s held). The burst's hold and one timed 4 ms before
+// 0xFD never reach either.
+#define MAZDA_DSC_BRAKE 0x21eU
+#define MAZDA_RACE_KEEPS {MAZDA_CRZ_EVENTS, MAZDA_DSC_BRAKE}
 #define MAZDA_RACE_ECHO_TOL 84  // 0.082 m/s2 in CRZ_INFO's 1/1024: the echo's step and a bit
 
 static bool mazda_race_echo(const CANPacket_t *echo, const CANPacket_t *sent) {
@@ -236,7 +244,7 @@ static bool mazda_race_echo(const CANPacket_t *echo, const CANPacket_t *sent) {
   .addr = MAZDA_CRZ_INFO, .bus = MAZDA_MAIN, .delay_us = 0U, .max_age_us = MAZDA_RACE_FRESH_US, \
   .period_us = MAZDA_RACE_PERIOD_US, .beacon_addr = MAZDA_PCM_BEACON, \
   .hold_addr = MAZDA_RACE_HOLD_ADDR, .hold_gap_us = 2900U, .hold_after_us = 400U, .hold_lead_us = 200U, \
-  .echo_addr = MAZDA_CRZ_EVENTS, .echo_byte = 3U, .read_us = MAZDA_RACE_READS_US, \
+  .echo_addr = MAZDA_CRZ_EVENTS, .echo_byte = 3U, .read_us = MAZDA_RACE_READS_US, .keep_addrs = MAZDA_RACE_KEEPS, \
   .probe = (probe_on), \
 }
 

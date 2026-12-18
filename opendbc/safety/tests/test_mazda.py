@@ -475,6 +475,8 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     # the PCM's read: inside the burst (q = 19), or 4, 9 or 14 ms before 0xFD; CRZ_EVENTS reports what it took
     self.assertEqual((0x21f, 3), (slot.echo_addr, slot.echo_byte))
     self.assertEqual([19016, 4016, 9016, 14016], list(slot.read_us))
+    # a hold never pushes the PCM's CRZ_EVENTS or the DSC's answer to it behind the radar's frame
+    self.assertEqual([0x21f, 0x21e], list(slot.keep_addrs))
 
   def test_race_echo(self):
     # CRZ_EVENTS byte 3 is the accel the PCM stored, 1/31.75 m/s2 a bit from -4
@@ -661,6 +663,10 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertFalse(check(hold_addr=0x21b << 18))            # the sender wins a tie
     self.assertFalse(check(hold_addr=1 << 29))                # not a CAN ID
     self.assertTrue(check(period_us=0, hold_addr=0x21b << 18))  # no hold, nothing to check
+    self.assertTrue(check(keep_addrs=[0, 0]))                  # nothing kept in its place
+    self.assertFalse(check(keep_addrs=[0x21b, 0]))            # the sender's own frame
+    self.assertFalse(check(keep_addrs=[0x21f, 0x219]))        # one the hold frames lose to: a hold never reaches it
+    self.assertFalse(check(keep_addrs=[0x21f, 0x800]))        # not a standard ID
     self.assertEqual(ffi.NULL, self.safety.check_race_slot(ffi.NULL))
 
   def _moving(self, moving):
@@ -1090,6 +1096,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
               "hold_after_us", "hold_lead_us", "echo_addr", "echo_byte")
     self.assertEqual([getattr(plain, f) for f in fields], [getattr(slot, f) for f in fields])
     self.assertEqual(list(plain.read_us), list(slot.read_us))
+    self.assertEqual(list(plain.keep_addrs), list(slot.keep_addrs))
 
   def test_probe_needs_the_race(self):
     for param in (MazdaSafetyFlags.RACE_PROBE, MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.RACE_PROBE,

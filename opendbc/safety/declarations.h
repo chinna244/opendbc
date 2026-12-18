@@ -214,6 +214,7 @@ typedef struct {
 } RxCheck;
 
 #define RACE_READS 4U
+#define RACE_KEEPS 2U
 
 // A stock frame the panda replaces by beating its sender to the next counter value. A safety mode
 // offers one through its race_slot hook, and its race_build hook turns the sender's frame and openpilot's last approved frame into the one
@@ -227,6 +228,10 @@ typedef struct {
 // where (read_us[0] is the read inside the burst). With echo_addr set, the receiver reports the value it took, and the
 // panda finds the read from the cycles whose frame was not taken (race_echo says whether a frame of ours was), then holds
 // the bus across that read instead.
+// A hold keeps every frame above hold_addr off the bus with the sender's. keep_addrs names frames on the bus whose order
+// against the sender's frame a hold must not flip from cycle to cycle: each one a hold reaches goes ahead of the sender's
+// frame on every cycle (the hold waits for it) or behind it on every cycle (the hold starts early enough to catch it),
+// in the panda's race_bus_hold.h.
 // The panda can also measure the read outright (its race_cal.h) on frames the receiver does not act on: race_idle says
 // whether the sender's frame is one, and openpilot's request for those is its own kind (the mode's tx rule).
 // A mode's slot is fixed when the mode is set, and checked then (safety.h race_slot_checked).
@@ -244,6 +249,7 @@ typedef struct {
   uint32_t echo_addr;      // the receiver's frame, same bus, that reports the value it took; 0: the read is never looked for
   uint8_t echo_byte;       // the byte of it that moves whenever the value it took does
   uint32_t read_us[RACE_READS];  // where the read can fall, this long before the beacon's start; [0] is inside the burst, 0 ends the list
+  uint32_t keep_addrs[RACE_KEEPS];  // standard IDs whose order against the sender's frame a hold keeps; 0 ends the list
   bool probe;              // the panda's calibration overrides are allowed (its 0xaa-0xac requests)
 } RaceSlot;
 
