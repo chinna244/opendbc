@@ -62,9 +62,10 @@ and the radar's latest frame. Tests are in `TestMazdaRadarRaceSafety`.
 
 | Rule | Test |
 |---|---|
-| Only while controls are allowed, the radar reports ACC active, and openpilot's request is well formed and in range. | `test_a_malformed_request_never_races`, `test_the_hand_back_ends_with_the_radar_or_a_disengage` |
+| Only while controls are allowed, the radar reports ACC active, and openpilot's request is well formed and in range. One exception: the standstill hand-back below. | `test_a_malformed_request_never_races`, `test_the_hand_back_ends_with_the_radar_or_a_disengage`, `test_no_race_starts_without_controls` |
 | Every byte except the accel and openpilot's standstill bits is the radar's; the checksum is the radar's, moved by the bytes that changed. | `test_a_fresh_request_races_as_sent`, `test_the_radars_hold_keeps_its_own_bits` |
-| A request older than 60 ms races on for up to 1 s while moving, as min(openpilot, radar). At a standstill it lasts until controls drop, as min(openpilot, radar, -0.6), with the hold bits. | `test_a_stale_request_hands_back_the_lesser_command`, `test_the_hand_back_lasts_a_second_moving_and_through_a_standstill` |
+| A request older than 60 ms races on for up to 1 s while moving, as min(openpilot, radar). At a standstill it lasts until the radar leaves ACC or the car moves, as min(openpilot, radar, -0.6), with the hold bits. | `test_a_stale_request_hands_back_the_lesser_command`, `test_the_hand_back_lasts_a_second_moving_and_through_a_standstill` |
+| At a standstill that hand-back goes on without controls: a request past 60 ms, never a younger one, so only a race the panda was already in. It holds a stopped car and nothing else. See 5 below. | `test_the_hand_back_at_a_standstill_outlasts_controls`, `test_the_standstill_hand_back_without_controls_ends_with_the_driver_or_the_radar`, `test_no_race_starts_without_controls` |
 | Under the driver's gas, openpilot's accel still races, with braking capped at the radar's own (none if the radar isn't braking), and no stop bits. On purpose: see 3 below. | `test_no_more_braking_than_the_radar_under_gas`, `test_no_stop_bits_against_the_gas` |
 | The radar's hard braking (below -3.5) always goes through. | `test_the_radars_hard_braking_goes_through` |
 | Any radar frame that isn't the known ACC-only pattern counts as an emergency: the race frame is the radar's, every byte, with the harder of the two accels. | `test_an_emergency_frame_is_the_radars_but_for_accel_and_counter`, `test_an_emergency_takes_the_harder_accel` |
@@ -191,8 +192,19 @@ Nothing here is fixed yet unless it says so.
      CRZ_CTRL, which the dash copy passes through untouched.
    - No log has the radar braking. If its emergency frames sum differently, the rx check fails and controls drop, so
      the radar's frames go through untouched. That fails safe, but openpilot would disengage during AEB.
-5. **No timeout at a standstill.** With openpilot quiet, the race holds the car stopped for as long as controls stay
-   allowed. It's intended, but the exits (brake, cancel, controls lost, mode change) should be tested together.
+5. **No timeout at a standstill, and the hold there outlasts controls.** With openpilot quiet, the race holds the
+   car stopped until the radar leaves ACC (the brake, a cancel) or the car moves (the gas).
+   - It used to end when controls did. The heartbeat ends them 3 s after openpilot stops being engaged, with the radar
+     still in ACC, and no cancel comes: openpilot is dead, or withholds it while the cruise brake is on
+     (`carcontroller.py`, `braking_through`). At a stop the radar had not planned, its go command then reached the
+     PCM. That command drives a stopped car off: a tester's first drive, 2026-12-09, before there was a hand-back.
+     The controls exit itself is from review, not from a drive.
+   - So this is the one frame the panda sends on openpilot's behalf without controls. It is never positive and never
+     above -0.6 m/s2, needs a standstill and the radar in ACC, and is built only from a request past 60 ms, which the
+     panda offers only to a race it is already in (`race.h`): nothing can start it.
+   - What it does not cover: a mode change, and the heartbeat lost for 5 s (pandad or the device gone), which sets
+     SILENT. Both reset the race (`race_reset`), the panda stops sending, and the radar's command has the car. Closing
+     that takes the panda cancelling the radar's cruise before it goes silent, which is not built.
 6. **Teardown sends UDS from the car's safety mode,** where upstream's ECU disables (`disable_ecu`) run before pandad
    switches to the car's mode. The programming session, which turns the radar's AEB off, is now refused while moving.
    The relay check is still off for every replaced radar address, so the panda wouldn't notice the radar coming back.

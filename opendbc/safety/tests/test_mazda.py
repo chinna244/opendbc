@@ -1011,6 +1011,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertEqual((False, False, False), self._stop_bits(out))
 
   def test_the_hand_back_ends_with_the_radar_or_a_disengage(self):
+    # moving, the radar's own command has the car from there: stock cruise, as its driver set it
     cases = {
       "radar_idle": dict(stock=dict(active=False)),
       "not_allowed": dict(allowed=False),
@@ -1018,8 +1019,64 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     for name, case in cases.items():
       with self.subTest(case=name):
         self.setUp()
+        self._moving(True)
         self.safety.set_controls_allowed(case.get("allowed", True))
         self.assertFalse(self._build(self._radar(**case.get("stock", {})), self._accel_msg(-1.0), age_us=60000)[0])
+
+  def test_the_hand_back_at_a_standstill_outlasts_controls(self):
+    # openpilot died, or disengaged on a fault, holding a stop the radar did not plan. The heartbeat ends controls
+    # three seconds on with the radar still in ACC, asking to go: that never reaches the PCM for controls ending
+    self._engage()
+    self._speed(0)
+    self.assertTrue(self._build(self._radar(accel=1.9), self._accel_msg(-1.0), age_us=60000)[0])
+    self.safety.set_controls_allowed(False)
+    for op_accel, expected in ((0.5, -614), (-0.3, -614), (-1.0, -1024)):
+      for radar in (dict(accel=1.9), dict(accel=1.9, resume=True)):
+        with self.subTest(op=op_accel, radar=radar):
+          built, out = self._build(self._radar(ctr=5, **radar), self._accel_msg(op_accel), age_us=3000000)
+          self.assertTrue(built)
+          self.assertEqual(expected, self._accel_raw(out))
+          self.assertEqual((True, True, False), self._stop_bits(out))
+          self.assertEqual(6, out[6] & 0xF)
+          self.assertEqual(crz_info_checksum(out), out[7])
+    # the radar's own hold stays the radar's, as with controls
+    stock = self._radar(accel=-1.5, ctr=2, stopping=True)
+    built, out = self._build(stock, self._accel_msg(-0.5), age_us=3000000)
+    self.assertTrue(built)
+    self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
+
+  def test_the_standstill_hand_back_without_controls_ends_with_the_driver_or_the_radar(self):
+    self._engage()
+    self._speed(0)
+    self.safety.set_controls_allowed(False)
+    stale = dict(age_us=3000000)
+    self.assertTrue(self._build(self._radar(accel=1.9), self._accel_msg(-1.0), **stale)[0])
+    # the brake or a cancel takes the radar out of ACC
+    self.assertFalse(self._build(self._radar(accel=1.9, active=False), self._accel_msg(-1.0), **stale)[0])
+    # the gas: no hold bits against it, no more braking than the radar's, and the race is over once the car moves
+    self._press_gas()
+    built, out = self._build(self._radar(accel=1.9), self._accel_msg(-1.0), **stale)
+    self.assertTrue(built)
+    self.assertEqual(0, self._accel_raw(out))
+    self.assertEqual((False, False, False), self._stop_bits(out))
+    self._moving(True)
+    self.assertFalse(self._build(self._radar(accel=1.9), self._accel_msg(-1.0), **stale)[0])
+
+  def test_no_race_starts_without_controls(self):
+    # only an unbroken race is handed back: the panda offers a request past 60 ms to no other (race.h), and a
+    # younger one never races without controls, stopped or not
+    self.safety.set_controls_allowed(False)
+    for moving in (True, False):
+      self._moving(moving)
+      for age_us in (0, 59999):
+        for op_accel in (0., -1.0):  # 0 is the one request the tx hook lets through without controls
+          with self.subTest(moving=moving, age_us=age_us, op=op_accel):
+            self.assertFalse(self._build(self._radar(accel=1.9), self._accel_msg(op_accel), age_us=age_us)[0])
+    self._moving(True)
+    for age_us in (60000, 999999, 3000000):
+      self.assertFalse(self._build(self._radar(accel=1.9), self._accel_msg(-1.0), age_us=age_us)[0])
+    # nor an emergency's frame, moving
+    self.assertFalse(self._build(self._emergency("full_aeb"), self._accel_msg(-1.0), age_us=60000)[0])
 
   def test_radar_crz_info_is_checked(self):
     good = self._radar(ctr=0)

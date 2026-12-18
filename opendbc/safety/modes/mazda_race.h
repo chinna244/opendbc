@@ -22,8 +22,9 @@ static uint8_t mazda_crz_ctrl_lead_distance(const CANPacket_t *msg) {
   return (msg->data[3] & MAZDA_CRZ_CTRL_LEAD_DIST_MASK) >> MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT;
 }
 
-// The race runs while controls are allowed, through the driver's gas too. Only the PCM carries out
-// the radar's command, and like stock MRCC it arbitrates a press itself: it drives the larger of
+// The race runs while controls are allowed (and hands back a standstill past them, below), through
+// the driver's gas too. Only the PCM carries out the radar's command, and like stock MRCC it
+// arbitrates a press itself: it drives the larger of
 // the pedal's and the cruise demand, and while the pedal's is larger (or the pedal is past 90 %)
 // it clears BRAKE_REQUEST, which it also never sets above 60 % pedal (PX2G FUN_092da3bc,
 // FUN_092fdc34; PW8G FUN_091293e4 takes the larger of its pedal and cruise accels, capped by the speed
@@ -44,6 +45,14 @@ static bool mazda_race_allowed(void) {
 // acceleration from standstill. So the PCM gets the lesser of openpilot's last request and the
 // radar's, nothing positive at a standstill, until openpilot's cancel drops the radar out of ACC or
 // the driver acts. Moving, that lasts at most a second; at a standstill, until then.
+// At a standstill it outlasts controls too. openpilot gone quiet is three seconds from the heartbeat
+// ending controls (heartbeat_check_copy), with the radar still in ACC and no cancel coming: openpilot
+// is dead, or withholds one while the cruise brake is on. Ending the hand-back there would put the
+// radar's go command into a stopped car, and that drives it off (a tester's first drive, 2026-12-09,
+// before there was a hand-back: 1 m/s before a cancel landed).
+// What goes out without controls holds a stopped car and nothing else: never a request under 60 ms
+// old, so never a race the panda was not already in (race.h), never above MAZDA_RACE_STOP_ACCEL, and
+// over once the car moves or the radar leaves ACC, which the brake, a cancel and the gas all bring.
 #define MAZDA_RACE_FRESH_US 60000U
 #define MAZDA_RACE_HOLD_US 1000000U
 
@@ -124,10 +133,13 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
   // an older request only extends the race for a while moving, and for as long as it takes stopped
   // or the emergency lasts
   const bool extends = (op_age_us < MAZDA_RACE_HOLD_US) || !safety.vehicle_moving || emergency;
+  // and stopped, the hand-back does not end with controls
+  const bool stopped_hand_back = !fresh && !safety.vehicle_moving;
   // openpilot's request is one of two kinds, told apart by its own ACC_ACTIVE: a command (set), or a calibration
   // request (clear), whose accel is a test wave that must never reach an engaged PCM
   const bool op_command = GET_BIT(op, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
-  bool race = radar_active && mazda_race_allowed() && op_valid && op_command && (fresh || extends);
+  bool race = radar_active && op_valid && op_command &&
+              ((mazda_race_allowed() && (fresh || extends)) || stopped_hand_back);
   // Calibration, only where the PCM ignores the accel: stopped with the radar's ACC off. openpilot's request
   // moves, so what the PCM echoes in 0x21F shows which frame it read and when it read none (the panda's race_cal.h).
   // It never asks for acceleration: a PCM that did act on one would only brake a stopped car.
