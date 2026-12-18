@@ -737,7 +737,9 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         built, out = self._build(make_msg(0, 0x21b, 8, dat), self._accel_msg(-1.0, stopping=True))
         self.assertTrue(built)
         if radar_holds:
-          # the radar's own hold stays the radar's, accel and all: an emergency would splice ours in
+          # the radar's own hold stays the radar's, accel and all, against a request that does not ask for the
+          # stop itself: an emergency would splice ours in
+          _, out = self._build(make_msg(0, 0x21b, 8, dat), self._accel_msg(-1.0))
           self.assertEqual(dat[0:6], out[0:6])
         else:
           # openpilot's accel and stop bits go in, which an emergency never takes
@@ -951,6 +953,32 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
         _, out = self._build(stock, self._accel_msg(-0.5, stopping=True))
         self.assertEqual(bytes(stock[0].data[0:6]), out[0:6])
         self.assertEqual(stock[0].data[6] & 0xF0, out[6] & 0xF0)
+
+  def test_a_stop_both_ask_for_takes_the_harder_accel(self):
+    # the radar starts its stop over from -0.24 after a gas tap; openpilot's stop command is already there
+    self._engage()
+    self._speed(0)
+    for kph in (0, 2.99, 3.3):
+      self._speed(kph)
+      stock = self._radar(accel=-0.24, ctr=2, stopping=True, stopping_2=True)
+      for op, expected in ((-1.0, -1024), (-0.1, round(-0.24 * 1024)), (0.0, round(-0.24 * 1024))):
+        with self.subTest(kph=kph, op=op):
+          built, out = self._build(stock, self._accel_msg(op, stopping=True))
+          self.assertTrue(built)
+          self.assertEqual(expected, self._accel_raw(out))
+          # the bits stay the radar's
+          self.assertEqual((True, True, False), self._stop_bits(out))
+          self.assertEqual(3, out[6] & 0xF)
+          self.assertEqual(crz_info_checksum(out), out[7])
+    self._speed(0)
+    # not without openpilot's own stop bits, a stale request, or one that accelerates
+    for op, age_us in ((self._accel_msg(-1.0), 0), (self._accel_msg(-1.0, stopping=True), 60000)):
+      _, out = self._build(stock, op, age_us=age_us)
+      self.assertEqual(round(-0.24 * 1024), self._accel_raw(out))
+    # and never harder than the radar against the driver's gas
+    self._press_gas()
+    _, out = self._build(stock, self._accel_msg(-1.0, stopping=True))
+    self.assertEqual(round(-0.24 * 1024), self._accel_raw(out))
 
   def test_the_radars_release_pulse_is_kept_only_for_a_launch(self):
     # openpilot is launching: the pulse is the radar's answer to our release, keep it whole

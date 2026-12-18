@@ -61,9 +61,9 @@ static bool mazda_race_allowed(void) {
 // value) and accepts any other, so the radar's next frame is the one it drops. Everything but the
 // accel and openpilot's standstill bits (below) is the radar's: ACC_ACTIVE, status, and its own
 // standstill bits, so a radar cancel or hold reaches the car one frame late at most. While the
-// radar holds (STOPPING), its accel stays too. Its release pulse (RESUME_UNLATCHING) is kept, accel
-// and all, only while openpilot's fresh request accelerates without asking to stop: that is the
-// launch the pulse belongs to. The radar also pulses at a stop it did not plan when the body
+// radar holds (STOPPING), its accel stays too, or the harder of the two at a stop both ask for. Its
+// release pulse (RESUME_UNLATCHING) is kept, accel and all, only while openpilot's fresh request
+// accelerates without asking to stop: that is the launch the pulse belongs to. The radar also pulses at a stop it did not plan when the body
 // starts the hold openpilot asked for, with its own go accel; passed through, each pulse released
 // the body and pushed the car on toward the stop (route 1542a9aa677a0bcb/000001b6, 2026-12-10).
 // The camera never sees these frames: the panda does not forward its own.
@@ -86,7 +86,10 @@ static bool mazda_race_allowed(void) {
 // the race frame: STOPPING with a request that is not accelerating, or RESUME_UNLATCHING, the pulse
 // that releases a hold the body took. Only this slow: stock's STOPPING is all under 2 km/h. Handing
 // back at a standstill, the panda asks for the hold itself. A hold the radar asks for stays the
-// radar's, bits and accel.
+// radar's, bits and accel, unless openpilot asks for the stop as well: then the accel is the harder
+// of the two. The radar starts a stop over from -0.24 m/s2 after the driver taps the gas at one, and
+// the DSC, its brake released by the press, takes nothing above about -0.4 (route
+// 00000207 t+277.2: the brake back 1.3 s into the radar's hold, the car creeping).
 #define MAZDA_RACE_STOP_BITS_SPEED 833  // 3 km/h, in safety.vehicle_speed's mm/s
 
 // The radar's CRZ_INFO carries cruise control and nothing else. On the Mazda 6 radar (GHP9-67Y10)
@@ -127,8 +130,10 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
   // counter. Racing on rather than stepping aside matters: the brake ECU drops a frame whose counter
   // repeats the last one, so the radar's first frame after ours would be lost (20 ms).
   const bool emergency = !mazda_radar_frame_acc_only(stock);
-  // openpilot's accel goes in unless the radar holds; its own bits only outside both
-  const bool splice_accel = emergency || !radar_hold;
+  // both ask for the stop: the harder accel under the radar's bits
+  const bool both_stop = radar_stop && fresh && op_stopping && (op_accel <= 0);
+  // openpilot's accel goes in unless the radar holds alone; its own bits only outside both
+  const bool splice_accel = emergency || !radar_hold || both_stop;
   const bool our_bits = !emergency && !radar_hold;
   // an older request only extends the race for a while moving, and for as long as it takes stopped
   // or the emergency lasts
@@ -164,7 +169,7 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
     if (safety.gas_pressed_prev) {
       accel = safety_max_int(accel, safety_min_int(radar_accel, 0));
     }
-    if (emergency || (radar_active && (radar_accel < MAZDA_RACE_RADAR_BRAKE_ACCEL))) {
+    if (emergency || both_stop || (radar_active && (radar_accel < MAZDA_RACE_RADAR_BRAKE_ACCEL))) {
       accel = safety_min_int(accel, radar_accel);
     }
     bool stopping = false;
