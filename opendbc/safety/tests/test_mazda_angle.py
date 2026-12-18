@@ -29,6 +29,7 @@ from opendbc.car.mazda import angle as m1   # for the overrides whose parameter 
 from opendbc.car.mazda.tests.panda_angle_limits import panda_angle_limits
 from opendbc.car.mazda.values import MazdaSafetyFlags
 from opendbc.car.structs import CarParams
+from opendbc.sunnypilot.car.mazda.values import MazdaSafetyFlagsSP
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.safety.tests.libsafety import libsafety_py
 import opendbc.safety.tests.common as common
@@ -1268,6 +1269,37 @@ class TestMazdaAngleTeardownSafety(unittest.TestCase):
   def test_teardown_tx_list(self):
     tester_present = libsafety_py.make_CANPacket(0x764, 0, bytes.fromhex("023e800000000000"))
     self.assertTrue(self.safety.safety_tx_hook(tester_present))
+
+  def test_no_race_slot(self):
+    self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())
+
+  test_angle_rules_apply = TestMazdaAngleLongSafety.test_angle_rules_apply
+
+
+class TestMazdaAngleCanFilterSafety(unittest.TestCase):
+  """fork: the radar teardown through the Smart CAN Filter on the angle EPS: the teardown's rx checks plus the angle
+  ones, FILTER_CTRL in place of UDS, no race slot, and the same angle rules."""
+  PARAM = MazdaSafetyFlags.EPS_HW | MazdaSafetyFlags.LONG | ANGLE
+
+  def setUp(self):
+    self.safety = libsafety_py.libsafety
+    self.safety.set_current_safety_param_sp(MazdaSafetyFlagsSP.CAN_FILTER)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, self.PARAM)
+    self.safety.init_tests()
+
+  def tearDown(self):
+    self.safety.set_current_safety_param_sp(0)
+
+  def test_rx_checks(self):
+    cfg = self.safety.safety_a.setup.current_safety_config
+    addrs = {cfg.rx_checks[i].msg[0].addr for i in range(self.safety.get_rx_checks_len())}
+    self.assertEqual({0x09d, 0x240, 0x202, 0x165, 0x082, 0x215}, addrs)
+
+  def test_filter_tx_list(self):
+    tester_present = libsafety_py.make_CANPacket(0x764, 0, bytes.fromhex("023e800000000000"))
+    self.assertFalse(self.safety.safety_tx_hook(tester_present))
+    filter_ctrl = libsafety_py.make_CANPacket(0x2a0, 0, bytes.fromhex("cefaadde2e030000"))
+    self.assertTrue(self.safety.safety_tx_hook(filter_ctrl))
 
   def test_no_race_slot(self):
     self.assertEqual(libsafety_py.ffi.NULL, self.safety.safety_race_slot())

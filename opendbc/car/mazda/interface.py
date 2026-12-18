@@ -4,6 +4,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.mazda.auto_hold import BUTTON_ADDR, BUTTON_BUS, STATUS_ADDR
+from opendbc.car.mazda.can_filter import FACTORY_CRUISE, FACTORY_CRUISE_ADDRS, FILTER_BUS, FILTER_STATE_ADDR
 from opendbc.car.mazda.carcontroller import CarController
 from opendbc.car.mazda.carstate import CarState
 from opendbc.car.mazda.mazdacan import crz_info_accel
@@ -26,6 +27,8 @@ class CarInterface(CarInterfaceBase):
     CarInterfaceBase.__init__(self, CP, CP_SP)
     # Radar teardown: the controller runs the radar session; carstate reads its outcome on the next update.
     self.CS.radar_session = self.CC.radar_session
+    # fork: the Smart CAN Filter's session likewise (None without the filter)
+    self.CS.can_filter = self.CC.can_filter
 
   @staticmethod
   def configure_torque_tune(candidate, tune, steering_angle_deadzone_deg=0.0):
@@ -147,7 +150,9 @@ class CarInterface(CarInterfaceBase):
   def update(self, can_packets):
     """Latch the camera's last CAM_LANEINFO payload and staleness (carstate's freshness and the white-wheel
     HUD gate), the Auto Hold button and parking brake frames, and collect the race frames the panda put on the
-    wire (CRZ_INFO echoed back as src 128)."""
+    wire (CRZ_INFO echoed back as src 128). fork: likewise the Smart CAN Filter's status byte and its age; the read's
+    filter events go to its session in order, every status byte and every radar cruise frame the board let through to
+    the car side."""
     # card sends [(t, frames), ...]; the model tests send one bare (t, frames) tuple. CANParser.update takes both.
     if can_packets and not isinstance(can_packets[0], (list, tuple)):
       can_packets = [can_packets]
@@ -156,6 +161,8 @@ class CarInterface(CarInterfaceBase):
     race_accels = []
     angle_fb = self.CS.angle_fb if self.CS.angle_eps else None
     own = 0
+    can_filter = self.CC.can_filter
+    filter_state, filter_received, filter_events = self.CS.can_filter_state, False, []
     for _t, frames in can_packets:
       if angle_fb is not None:
         # the newest CAN batch time: the clock AngleFeedback ages the telemetry on
@@ -167,6 +174,11 @@ class CarInterface(CarInterfaceBase):
           self.CS.auto_hold_button_raw, button_received = bytes(dat), True
         elif addr == STATUS_ADDR and src == BUTTON_BUS and len(dat) == 8:
           self.CS.epb_raw = bytes(dat)
+        elif can_filter is not None and addr == FILTER_STATE_ADDR and src == FILTER_BUS and len(dat) == 8:
+          filter_state, filter_received = dat[7], True
+          filter_events.append(filter_state)
+        elif can_filter is not None and addr in FACTORY_CRUISE_ADDRS and src == FILTER_BUS:
+          filter_events.append(FACTORY_CRUISE)
         # a race frame carries the radar's ACC_ACTIVE; one without it measures the PCM's read (the panda's
         # race_cal.h, sent late on purpose) and says nothing about the race
         elif addr == 0x21B and src == 128 and len(dat) == 8 and dat[4] & 0x02:
@@ -182,4 +194,8 @@ class CarInterface(CarInterfaceBase):
     self.CS.angle_own_frames = own
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
     self.CS.auto_hold_button_age = 0 if button_received else self.CS.auto_hold_button_age + 1
+    if can_filter is not None:
+      self.CS.can_filter_state = filter_state
+      self.CS.can_filter_age = 0 if filter_received else self.CS.can_filter_age + 1
+      can_filter.receive(filter_events, self.CS.can_filter_age)
     return super().update(can_packets)

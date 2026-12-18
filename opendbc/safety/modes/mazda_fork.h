@@ -4,8 +4,15 @@
 #include "opendbc/safety/modes/mazda_common.h"
 #include "opendbc/safety/modes/mazda_angle.h"
 
-// What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD) and the camera-only TJA
-// press-off (MAZDA_PARAM_SP_TJA_BUTTON).
+// What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD), the camera-only TJA
+// press-off (MAZDA_PARAM_SP_TJA_BUTTON) and the Smart CAN Filter (MAZDA_PARAM_SP_CAN_FILTER).
+
+// sunnypilot safety param: radar-teardown longitudinal through the Smart CAN Filter, an inline board between the radar
+// and the car (opendbc/car/mazda/can_filter.py). No UDS takeover and no stand-in radar frames: the radar stays online
+// and the board drops its CRZ_INFO/CRZ_CTRL toward the car. Only with MAZDA_PARAM_LONG.
+#define MAZDA_PARAM_SP_CAN_FILTER 2U
+// The board's control frame: magic, subcommand 0x2e (FILTER_CTRL)
+#define MAZDA_CAN_FILTER_CTRL 0x2A0U
 
 // sunnypilot safety param: Auto Hold may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
 #define MAZDA_PARAM_SP_AUTO_HOLD 4U
@@ -71,6 +78,15 @@ static bool mazda_auto_hold_tx(const CANPacket_t *msg) {
     tx = false;
   }
   return tx;
+}
+
+// openpilot's Smart CAN Filter control (0x2A0, main bus): FILTER_CTRL only, MODE/FILTER bits, reserved bytes zero. The
+// board's bootloader, softloader, reset (0x1e) and feature-save (0x1f) subcommands never pass.
+static bool mazda_can_filter_tx(const CANPacket_t *msg) {
+  return safety_setup.mazda_can_filter && (GET_LEN(msg) == 8U) &&
+         (msg->data[0] == 0xceU) && (msg->data[1] == 0xfaU) && (msg->data[2] == 0xadU) &&
+         (msg->data[3] == 0xdeU) && (msg->data[4] == 0x2eU) && ((msg->data[5] & 0xfcU) == 0U) &&
+         (msg->data[6] == 0U) && (msg->data[7] == 0U);
 }
 
 // openpilot's camera-only TJA press (CRZ_BTNS, camera bus)

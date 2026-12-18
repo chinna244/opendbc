@@ -167,16 +167,32 @@ def make(addr, bus, d):
 
 
 def params():
-  for bits in itertools.product([0, 1], repeat=len(FLAGS)):
-    param = sum(f for f, b in zip(FLAGS, bits, strict=True) if b)
-    for sp in (0, 1):
-      yield param, sp
+  # fork: 2 is the Smart CAN Filter (MazdaSafetyFlagsSP.CAN_FILTER), with and without the TJA button (1). Its cases
+  # run after all the older ones, since a test starts from the state the one before it left (lock.py).
+  for sps in ((0, 1), (2, 3)):
+    for bits in itertools.product([0, 1], repeat=len(FLAGS)):
+      param = sum(f for f, b in zip(FLAGS, bits, strict=True) if b)
+      for sp in sps:
+        yield param, sp
+
+
+def filter_ctrl(rng):
+  """FILTER_CTRL (0x2A0): the exact frame with a random ctrl byte, a board command, or noise."""
+  base = [0xce, 0xfa, 0xad, 0xde, 0x2e, rng.randrange(4), 0, 0]
+  k = rng.random()
+  if k < 0.5:
+    return base
+  if k < 0.8:
+    base[rng.randrange(8)] ^= 1 << rng.randrange(8)
+    return base
+  return [rng.randrange(256) for _ in range(8)]
 
 
 @pytest.mark.parametrize("param,sp", list(params()))
 def test_fuzz(param, sp):
   safety = libsafety_py.libsafety
-  rng = random.Random(param * 2 + sp)
+  # the filter cases (sp & 2) seed apart, so the older cases keep their streams and their lock digests
+  rng = random.Random(param * 2 + sp if sp < 2 else 1_000_000 + param * 4 + sp)
   g = Gen(rng)
   safety.set_current_safety_param_sp(sp)
   safety.set_safety_hooks(CarParams.SafetyModel.mazda, param)
@@ -238,6 +254,8 @@ def test_fuzz(param, sp):
       elif kind < 0.9:
         addr, d = g.radar_capture()
         msg = make(addr, bus, d)
+      elif sp & 2 and rng.random() < 0.5:
+        msg = make(0x2a0, bus, filter_ctrl(rng))
       else:
         msg = make(0x764, bus, g.uds())
       safety.safety_tx_hook(msg)

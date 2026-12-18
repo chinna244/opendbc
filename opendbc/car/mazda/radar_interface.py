@@ -8,9 +8,10 @@ See the LICENSE.md file in the root directory for more details.
 import math
 
 from opendbc.can import CANParser
-from opendbc.car import Bus, structs
+from opendbc.car import Bus, DT_CTRL, structs
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.mazda.values import DBC
+from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
 # Six tracks arrive on 0x361-0x366 at RADAR_HZ. 0x361-0x364 carry moving objects. 0x365 and 0x366
 # carry stationary ones: RELV_OBJ is always raw 0x3FF (no value) and the range closes at
@@ -28,6 +29,11 @@ SENTINEL_RELV = -16 * 0.0625    # -1.0 m/s, raw -16
 SLOT_JUMP_X = 4.0  # m
 SLOT_JUMP_Y = 2.0  # m
 FRAME_DT = 1 / RADAR_HZ
+# fork: behind the Smart CAN Filter a lost radar falls back to the camera instead of a CAN error: past this silence
+# (bursts come every 0.1 s, radard's radarTracks alive window is 0.5 s) card keeps publishing empty, temporarily-
+# unavailable RadarData at the radar's own 10 Hz.
+RADAR_LOST_FRAMES = int(0.25 / DT_CTRL)
+RADAR_LOST_STEP = int(0.1 / DT_CTRL)
 
 
 # Track IDs preserve the existing DBC message names for 0x361-0x366.
@@ -41,13 +47,50 @@ class RadarInterface(RadarInterfaceBase):
     super().__init__(CP, CP_SP)
     self.trigger_msg = RADAR_TRIGGER_MSG
     self.rcp = None if CP.radarUnavailable else _create_radar_can_parser(CP.carFingerprint)
+    # fork: the radar stays online behind the Smart CAN Filter, and a lost one falls back to the camera's leads
+    self.camera_fallback = bool(CP_SP.flags & MazdaFlagsSP.CAN_FILTER)
+    self.silent_frames = 0
+
+  def update(self, can_strings):
+    if self.rcp is None or not self.camera_fallback:
+      return super().update(can_strings)
+
+    self.updated_messages.update(self.rcp.update(can_strings))
+    if self.trigger_msg not in self.updated_messages:
+      self.silent_frames += 1
+      if self.silent_frames < RADAR_LOST_FRAMES or (self.silent_frames - RADAR_LOST_FRAMES) % RADAR_LOST_STEP:
+        return None
+      return self._lost()
+
+    self.silent_frames = 0
+    rr = self._update(self.rcp, self.updated_messages)
+    self.updated_messages.clear()
+    return rr
+
+  def _lost(self):
+    """fork: no tracks this burst: radard falls back to the camera's leads and selfdrived warns. A burst left incomplete
+    by the dropout is discarded, so none of its frames reach the next one."""
+    self.pts.clear()
+    self.updated_messages.clear()
+    ret = structs.RadarData()
+    ret.errors.radarUnavailableTemporary = True
+    return ret
 
   def _update(self, rcp, updated_messages):
+    if not rcp.can_valid and self.camera_fallback:
+      return self._lost()
+
     ret = structs.RadarData()
     if not rcp.can_valid:
       ret.errors.canError = True
 
     for addr in RADAR_USABLE_ADDRS:
+      # fork: behind the filter a slot counts only from a frame of this burst: the parser keeps every address's last
+      # values, so a frame missing from a burst would republish a stale track.
+      if self.camera_fallback and addr not in updated_messages:
+        self.pts.pop(addr, None)
+        continue
+
       msg = rcp.vl[addr]
 
       dist = msg['DIST_OBJ']

@@ -196,6 +196,10 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
+  if (msg_matches(msg, MAZDA_CAN_FILTER_CTRL, MAZDA_MAIN) && !mazda_can_filter_tx(msg)) {
+    tx = false;
+  }
+
   if (msg_matches(msg, MAZDA_AUTO_HOLD_BTN, MAZDA_MAIN) && !mazda_auto_hold_tx(msg)) {
     tx = false;
   }
@@ -322,6 +326,18 @@ static safety_config mazda_init(uint16_t param) {
     {MAZDA_RADAR_TRACK_6, MAZDA_CAM, 8, .check_relay = false},
   };
 
+  // fork: the radar teardown through the Smart CAN Filter. The radar stays online behind the board: no UDS and no
+  // stand-in radar frames; FILTER_CTRL is the one extra message.
+  static const CanMsg MAZDA_LONG_FILTER_TX_MSGS[] = {
+    MAZDA_COMMON_TX_MSGS
+    MAZDA_FORK_TX_MSGS
+    {MAZDA_CRZ_INFO, 0, 8, .check_relay = false},
+    {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false},
+    {MAZDA_CAN_FILTER_CTRL, 0, 8, .check_relay = false},
+    {MAZDA_CRZ_INFO, MAZDA_CAM, 8, .check_relay = false},
+    {MAZDA_CRZ_CTRL, MAZDA_CAM, 8, .check_relay = false},
+  };
+
   static const RxCheck mazda_rx_checks[] = {
     MAZDA_COMMON_RX_CHECKS
   };
@@ -364,9 +380,16 @@ static safety_config mazda_init(uint16_t param) {
   safety_setup.mazda_angle = GET_FLAG(param, MAZDA_PARAM_ANGLE);
   // fork: the Auto Hold press; its frames are read unchecked (mazda_rx_unchecked) and the press needs both fresh
   safety_setup.mazda_auto_hold = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_AUTO_HOLD);
+  // fork: the Smart CAN Filter only under the radar teardown
+  safety_setup.mazda_can_filter = safety_setup.mazda_longitudinal &&
+                                  GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_CAN_FILTER);
 
   safety_config ret = BUILD_SAFETY_CFG(mazda_rx_checks, MAZDA_TX_MSGS);
-  if (safety_setup.mazda_longitudinal && safety_setup.mazda_angle) {
+  if (safety_setup.mazda_can_filter && safety_setup.mazda_angle) {
+    ret = BUILD_SAFETY_CFG(mazda_long_angle_rx_checks, MAZDA_LONG_FILTER_TX_MSGS);
+  } else if (safety_setup.mazda_can_filter) {
+    ret = BUILD_SAFETY_CFG(mazda_long_rx_checks, MAZDA_LONG_FILTER_TX_MSGS);
+  } else if (safety_setup.mazda_longitudinal && safety_setup.mazda_angle) {
     ret = BUILD_SAFETY_CFG(mazda_long_angle_rx_checks, MAZDA_LONG_TX_MSGS);
   } else if (safety_setup.mazda_longitudinal) {
     ret = BUILD_SAFETY_CFG(mazda_long_rx_checks, MAZDA_LONG_TX_MSGS);

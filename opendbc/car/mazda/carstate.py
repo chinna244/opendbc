@@ -6,6 +6,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.mazda.angle import MARKER, MODE_DRIVE, SELF_CLEARING_CAUSES, AngleFeedback, Cause, HandsOn
 from opendbc.car.mazda.coast import CoastModel
+from opendbc.car.mazda.can_filter import STATUS_FRESH_FRAMES as CAN_FILTER_FRESH_FRAMES
 from opendbc.car.mazda.radar_session import RadarSessionManager
 from opendbc.car.mazda.values import DBC, GAS_PRESSED_HOLD, GAS_PRESSED_ON, LKAS_LIMITS, CarControllerParams, MazdaFlags, radar_race, \
   radar_teardown
@@ -147,6 +148,11 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # control frame left it.
     self.radar_teardown = radar_teardown(CP)
     self.radar_session = RadarSessionManager()
+    # fork: the controller's Smart CAN Filter session, shared by CarInterface (None without the filter), the board's last
+    # status byte and its age in CAN reads
+    self.can_filter = None
+    self.can_filter_state: int | None = None
+    self.can_filter_age = CAN_FILTER_FRESH_FRAMES
     self.cruise_enabled_blocked = True
     self.stock_radar_silent_frames = 0
     self.stock_radar_seen = False
@@ -273,6 +279,11 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     session = self.radar_session
     silenced = session.control_active and not self.stock_radar_alive and (self.stock_radar_gone or self.radar_was_silenced)
     ret.accFaulted = (session.handback_failed and not session.handback_by_driver) or (self.radar_was_silenced and self.stock_radar_alive and not session.handback_active)
+    if self.can_filter is not None:
+      # fork: the radar stays online behind the Smart CAN Filter: ownership is the board's confirmed mode alone. A
+      # dropout disengages through the guard below, not a fault that would take MADS lateral with it.
+      silenced = self.can_filter.control_active
+      ret.accFaulted = False
     self.radar_was_silenced |= silenced
     self.radar_owned = silenced
 

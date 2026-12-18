@@ -550,6 +550,7 @@ typedef struct {
   bool mazda_eps_hw;
   bool mazda_auto_hold;  // the Auto Hold press (0x203) may be sent
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only
+  bool mazda_can_filter;  // radar-teardown longitudinal through the Smart CAN Filter: no UDS, the radar stays online
 } SafetySetup;
 
 typedef struct {
