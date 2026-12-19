@@ -15,7 +15,8 @@ from opendbc.car import DT_CTRL
 from opendbc.car.mazda import mazdacan
 from opendbc.car.mazda.tests.conftest import (CRZ_BTNS, CRZ_CTRL, CRZ_INFO, LongCtrlState, accel_cmd_raw, addrs, frame, frames,
                                               parse_frame, step, step_long)
-from opendbc.car.mazda.longitudinal import RELEASE_DEBOUNCE_FRAMES, RESUME_UNLATCH_LATCHED_FRAMES, AccelShaper, StandstillHold
+from opendbc.car.mazda.longitudinal import RELEASE_DEBOUNCE_FRAMES, RESUME_UNLATCH_LATCHED_FRAMES, STOP_SPEED, AccelShaper, GasTapStop, \
+  StandstillHold
 from opendbc.car.mazda.values import CarControllerParams
 from opendbc.sunnypilot.car.stock_ecu import StockEcuState
 
@@ -581,3 +582,162 @@ def test_race_handover_state_follows_the_teardown(seed):
                          gas_pressed=gas, long_engaged=engaged)
     assert (race.handover_frames, race.handover_climb, race.liftoff_frames, race.gas_override) == \
            (tear.handover_frames, tear.handover_climb, tear.liftoff_frames, tear.gas_override), f"frame {k}"
+
+
+def tap(cc, cs, t=0.6):
+  """The driver's gas at a stop openpilot holds, then off it."""
+  stop(cc, cs, 2.0)
+  for _ in range(seconds(t)):
+    step_long(cc, cs, long_active=False, enabled=True, long_state=OFF, gas=True, plan_accel=0., radar_accel=0.9,
+              standstill=True, cruise_engaged=True)
+
+
+def test_stop_after_a_gas_tap_is_asked_for_at_once(cc, cs):
+  """The press released the brake and the DSC takes nothing above about -0.4: long control's stopping ramp from
+  zero left the car creeping on idle (route 00000207 t+276.6)."""
+  tap(cc, cs)
+  sent = []
+  for accel in (-0.04, -0.08, -0.12, -0.16, -0.2, -0.24, -0.28, -0.32, -0.36, -0.4, -0.44, -0.48):
+    sent.extend(frames(step_long(cc, cs, accel=accel, long_state=STOPPING, standstill=True, cruise_engaged=True), CRZ_INFO))
+  assert cc.accel_last == pytest.approx(-1.0)
+  # brake first: the request carries the panda's marker, STOPPING_2 without STOPPING
+  assert all(stop_bits(dat) == (0, 1, 0) for dat in sent)
+
+
+def test_gas_tap_stop_outlasts_the_stopping_state_and_the_radars_restart(cc, cs):
+  """Rolling past 0.3 m/s put long control back on the plan's -0.1, and the radar's own stop then started over
+  from -0.24 (route 00000207 t+276.9, t+277.2). The request stays at the stop command, with the stop bits the
+  panda needs to take it under the radar's hold."""
+  tap(cc, cs)
+  step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True)
+  for _ in range(seconds(0.3)):
+    step_long(cc, cs, accel=-0.1, v_ego=0.6, cruise_engaged=True)
+  assert cc.accel_last == pytest.approx(-1.0)
+  sent = []
+  for _ in range(seconds(1.0)):
+    sent.extend(frames(step_long(cc, cs, accel=-0.1, v_ego=0.9, radar_hold=True, radar_accel=-0.24, cruise_engaged=True), CRZ_INFO))
+  assert cc.accel_last == pytest.approx(-1.0)
+  assert all(stop_bits(dat) == (0, 1, 0) for dat in sent)
+  assert all(accel_cmd_raw([(CRZ_INFO, dat, 0)]) == -1024 for dat in sent)
+
+
+def rolling_tap_stop(cc, cs, t, **kwargs):
+  tap(cc, cs)
+  step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True)
+  sent = []
+  for _ in range(seconds(t)):
+    sent.extend(frames(step_long(cc, cs, accel=-0.1, cruise_engaged=True, **kwargs), CRZ_INFO))
+  return sent
+
+
+def test_gas_tap_stop_adds_the_stop_bits_once_the_dsc_brakes_a_crawl(cc, cs):
+  """Under STOPPING the DSC took 0.6 to 2.6 s to start on a rolling car and 0.35 s without (routes 185 on), so the
+  bits wait for it, and for stock's speed for them."""
+  assert all(stop_bits(d) == (0, 1, 0) for d in rolling_tap_stop(cc, cs, 0.3, v_ego=0.7, friction_braking=True))
+  sent = frames(step_long(cc, cs, accel=-0.1, v_ego=0.7, friction_braking=True, cruise_engaged=True), CRZ_INFO)
+  for _ in range(seconds(0.3)):
+    sent = frames(step_long(cc, cs, accel=-0.1, v_ego=0.4, friction_braking=True, cruise_engaged=True), CRZ_INFO) or sent
+  assert stop_bits(sent[-1]) == (1, 1, 0)
+  assert cc.accel_last == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize("radar_hold", [False, True])
+def test_gas_tap_stop_brakes_first_only_so_long(cc, cs, radar_hold):
+  sent = rolling_tap_stop(cc, cs, 3.0, v_ego=0.7, radar_hold=radar_hold, radar_accel=-0.3)
+  assert all(stop_bits(d) == (0, 1, 0) for d in sent[:seconds(1.4) // 2])
+  assert all(stop_bits(d) == (1, 1, 0) for d in sent[seconds(1.6) // 2:])
+  assert cc.accel_last == pytest.approx(-1.0)
+
+
+def test_gas_tap_stop_ends_once_the_brake_holds_the_car(cc, cs):
+  tap(cc, cs)
+  step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True)
+  assert cc.gas_tap_stop.active
+  step_long(cc, cs, accel=-0.3, long_state=STOPPING, standstill=True, friction_braking=True, cruise_engaged=True)
+  assert not cc.gas_tap_stop.active
+  # and the radar's hold is the radar's again
+  for _ in range(seconds(0.5)):
+    step_long(cc, cs, accel=-0.3, long_state=STOPPING, standstill=True, friction_braking=True, radar_hold=True, radar_accel=-0.5,
+              cruise_engaged=True)
+  assert cc.accel_last == pytest.approx(-0.5)
+
+
+@pytest.mark.parametrize("after", [
+  dict(accel=0.5, standstill=True),                       # the lead left: the plan launches
+  dict(accel=0.1, v_ego=0.4),                             # the plan creeps up
+  dict(accel=-0.3, v_ego=3.0),                            # driven off, a moving car's braking is the plan's
+])
+def test_no_gas_tap_stop_without_a_stop_to_take_back(cc, cs, after):
+  tap(cc, cs)
+  for _ in range(seconds(0.5)):
+    step_long(cc, cs, cruise_engaged=True, **after)
+    assert not cc.gas_tap_stop.active
+
+
+def test_gas_tap_stop_gives_way_to_the_plan_and_the_driver(cc, cs):
+  for ending in (dict(accel=0.3, v_ego=0.6), dict(accel=-0.1, v_ego=1.2),
+                 dict(long_active=False, enabled=True, long_state=OFF, gas=True, plan_accel=0., v_ego=0.6)):
+    tap(cc, cs)
+    step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True)
+    step_long(cc, cs, accel=-0.1, v_ego=0.6, cruise_engaged=True)
+    assert cc.gas_tap_stop.active
+    step_long(cc, cs, cruise_engaged=True, **ending)
+    assert not cc.gas_tap_stop.active, ending
+
+
+def test_a_stop_without_a_press_ramps_as_before(cc, cs):
+  for accel in (-0.1, -0.2, -0.3):
+    step_long(cc, cs, accel=accel, long_state=STOPPING, standstill=True, cruise_engaged=True)
+    assert not cc.gas_tap_stop.active
+  assert cc.accel_last == pytest.approx(-0.3, abs=0.05)
+
+
+def test_no_gas_tap_stop_while_the_plan_launches(cc, cs):
+  """fork: a tap, then a stop the plan asks for on its way to its own launch, stays the plan's (route 0000006a t=414.7)."""
+  tap(cc, cs)
+  for _ in range(seconds(1.0)):
+    step_long(cc, cs, accel=-0.2, long_state=STOPPING, v_ego=0.3, cruise_engaged=True, plan_speed_ahead=2.6)
+    assert not cc.gas_tap_stop.active
+    assert cc.accel_last > -0.5
+
+
+def test_gas_tap_stop_ends_once_the_plan_means_to_go(cc, cs):
+  """fork: the stop taken back is handed to the plan as soon as its speed ahead reaches STOP_SPEED."""
+  tap(cc, cs)
+  step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True, plan_speed_ahead=0.06)
+  step_long(cc, cs, accel=-0.3, v_ego=0.4, cruise_engaged=True, plan_speed_ahead=0.06)
+  assert cc.gas_tap_stop.active
+  step_long(cc, cs, accel=-0.3, v_ego=0.4, cruise_engaged=True, plan_speed_ahead=STOP_SPEED)
+  assert not cc.gas_tap_stop.active
+
+
+def _upstream_rule(g, long_engaged, stopping, plan_accel, gas, v_ego, standstill, fb):
+  return GasTapStop.update(g, long_engaged, stopping, plan_accel, gas, v_ego, standstill, fb, 0.)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_gas_tap_stop_gate_invariant(seed):
+  """fork, invariant: the gated filter is active exactly when the ungated (upstream) rule, run on the same frames up to
+  the gate's first refusal, is active and the plan's speed ahead is under STOP_SPEED; and never while that speed
+  is at or over STOP_SPEED. Checked against a reference that restates upstream's rule plus the gate."""
+  rng = np.random.default_rng(seed)
+  g = GasTapStop()
+  ref_active, ref_since = False, 31
+  for _ in range(4000):
+    eng = bool(rng.random() > 0.01); stp = bool(rng.random() < 0.5); pa = float(rng.uniform(-1., 0.5))
+    gas = bool(rng.random() < 0.05); v = float(rng.choice([0., 0.2, 0.4, 0.6, 0.9, 1.2])); ss = v == 0.
+    fb = bool(rng.random() < 0.3); ahead = float(rng.choice([0., 0.06, 0.49, 0.5, 0.52, 2.6]))
+    a = g.update(eng, stp, pa, gas, v, ss, fb, ahead)
+    holds, stay, was = ss and fb, ahead < STOP_SPEED, ref_active
+    ref_active = False
+    if not eng: ref_since = 31
+    elif gas: ref_since = 0 if v < STOP_SPEED else 31
+    elif was: ref_active = (stp or pa < 0.) and v < 1.0 and not holds and stay
+    elif ref_since <= 30:
+      ref_since += 1
+      ref_active = stp and v < STOP_SPEED and not holds and stay
+    if was and not ref_active: ref_since = 31
+    assert a == ref_active
+    if ahead >= STOP_SPEED:
+      assert not a and not g.brake_first
+

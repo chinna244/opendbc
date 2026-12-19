@@ -193,3 +193,6 @@ class CarControlZP:
   icbmHold: bool = auto_field()
   # longitudinalPlan.aTarget, for a car that keeps commanding while the driver's gas overrides (Mazda radar race)
   planAccel: float = auto_field()
+  # fork: the fastest longitudinalPlan.speeds over the next PLAN_SPEED_AHEAD_T s (controlsd_ext), m/s; 0 when not filled.
+  # Mazda's GasTapStop takes a stop back only while the plan means to stay stopped
+  planSpeedAhead: float = auto_field()
