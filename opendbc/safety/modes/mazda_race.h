@@ -90,6 +90,12 @@ static bool mazda_race_allowed(void) {
 // of the two. The radar starts a stop over from -0.24 m/s2 after the driver taps the gas at one, and
 // the DSC, its brake released by the press, takes nothing above about -0.4 (route
 // 00000207 t+277.2: the brake back 1.3 s into the radar's hold, the car creeping).
+// With the DSC's brake released (the driver tapped the gas at a stop) STOPPING is what keeps it off: it
+// starts braking a rolling car in 0.35 s without the bit and in 0.6 to 2.6 s with it (opendbc
+// car/mazda/longitudinal.py, GAS_TAP_ARM_FRAMES). openpilot then asks to brake first: STOPPING_2
+// without STOPPING in its request, a pair the radar never sends. While the car moves the race frame
+// then carries no stop bits, the radar's taken out, and the harder of the two accels. Stopped, the
+// radar's hold keeps its bits. Never under the gas, in an emergency or from a stale request.
 #define MAZDA_RACE_STOP_BITS_SPEED 833  // 3 km/h, in safety.vehicle_speed's mm/s
 
 // The radar's CRZ_INFO carries cruise control and nothing else. On the Mazda 6 radar (GHP9-67Y10)
@@ -122,16 +128,21 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
   const bool op_valid = (op->addr == MAZDA_CRZ_INFO) && (GET_LEN(op) == 8U) && (GET_LEN(stock) == 8U) &&
                         !safety_max_limit_check(op_accel, MAZDA_LONG_LIMITS.max_accel, MAZDA_LONG_LIMITS.min_accel);
   const bool fresh = op_age_us < MAZDA_RACE_FRESH_US;
-  const bool op_stopping = GET_BIT(op, MAZDA_CRZ_INFO_STOPPING_BIT) || GET_BIT(op, MAZDA_CRZ_INFO_STOPPING_2_BIT);
+  const bool op_stopping = GET_BIT(op, MAZDA_CRZ_INFO_STOPPING_BIT);
+  // brake first: braking asked for without the stop bits
+  const bool op_brake_first = !op_stopping && GET_BIT(op, MAZDA_CRZ_INFO_STOPPING_2_BIT) && fresh && (op_accel < 0) &&
+                              !safety.gas_pressed_prev;
   const bool radar_stop = GET_BIT(stock, MAZDA_CRZ_INFO_STOPPING_BIT) || GET_BIT(stock, MAZDA_CRZ_INFO_STOPPING_2_BIT);
   const bool radar_release = GET_BIT(stock, MAZDA_CRZ_INFO_RESUME_BIT) && fresh && !op_stopping && (op_accel > 0);
-  const bool radar_hold = radar_stop || radar_release;
+  // the radar's stop bits come out of a moving car's frame while openpilot brakes first
+  const bool strip_stop = radar_stop && op_brake_first && safety.vehicle_moving;
+  const bool radar_hold = (radar_stop && !strip_stop) || radar_release;
   // In an emergency the race frame is the radar's, with the harder of the two accels and the next
   // counter. Racing on rather than stepping aside matters: the brake ECU drops a frame whose counter
   // repeats the last one, so the radar's first frame after ours would be lost (20 ms).
   const bool emergency = !mazda_radar_frame_acc_only(stock);
   // both ask for the stop: the harder accel under the radar's bits
-  const bool both_stop = radar_stop && fresh && op_stopping && (op_accel <= 0);
+  const bool both_stop = radar_stop && fresh && (op_stopping || op_brake_first) && (op_accel <= 0);
   // openpilot's accel goes in unless the radar holds alone; its own bits only outside both
   const bool splice_accel = emergency || !radar_hold || both_stop;
   const bool our_bits = !emergency && !radar_hold;
@@ -197,6 +208,10 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
     out->data[6] = (uint8_t)((stock->data[6] & 0xF0U) | ((mazda_get_counter(stock) + 1U) & 0x0FU));
     if (our_bits) {
       out->data[6] = (uint8_t)(out->data[6] & 0xBFU);  // a release pulse that is not the radar's to send
+    }
+    if (strip_stop && !emergency) {
+      out->data[5] = (uint8_t)(out->data[5] & 0xFBU);  // STOPPING
+      out->data[6] = (uint8_t)(out->data[6] & 0xEFU);  // STOPPING_2
     }
     if (stopping) {
       out->data[5] |= 0x04U;  // STOPPING

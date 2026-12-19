@@ -527,7 +527,8 @@ def test_stop_after_a_gas_tap_is_asked_for_at_once(cc, cs):
   for accel in (-0.04, -0.08, -0.12, -0.16, -0.2, -0.24, -0.28, -0.32, -0.36, -0.4, -0.44, -0.48):
     sent.extend(frames(step_long(cc, cs, accel=accel, long_state=STOPPING, standstill=True, cruise_engaged=True), CRZ_INFO))
   assert cc.accel_last == pytest.approx(-1.0)
-  assert all(stop_bits(dat) == (1, 1, 0) for dat in sent)
+  # brake first: the request carries the panda's marker, STOPPING_2 without STOPPING
+  assert all(stop_bits(dat) == (0, 1, 0) for dat in sent)
 
 
 def test_gas_tap_stop_outlasts_the_stopping_state_and_the_radars_restart(cc, cs):
@@ -543,8 +544,36 @@ def test_gas_tap_stop_outlasts_the_stopping_state_and_the_radars_restart(cc, cs)
   for _ in range(seconds(1.0)):
     sent.extend(frames(step_long(cc, cs, accel=-0.1, v_ego=0.9, radar_hold=True, radar_accel=-0.24, cruise_engaged=True), CRZ_INFO))
   assert cc.accel_last == pytest.approx(-1.0)
-  assert all(stop_bits(dat) == (1, 1, 0) for dat in sent)
+  assert all(stop_bits(dat) == (0, 1, 0) for dat in sent)
   assert all(accel_cmd_raw([(CRZ_INFO, dat, 0)]) == -1024 for dat in sent)
+
+
+def rolling_tap_stop(cc, cs, t, **kwargs):
+  tap(cc, cs)
+  step_long(cc, cs, accel=-0.08, long_state=STOPPING, standstill=True, cruise_engaged=True)
+  sent = []
+  for _ in range(seconds(t)):
+    sent.extend(frames(step_long(cc, cs, accel=-0.1, cruise_engaged=True, **kwargs), CRZ_INFO))
+  return sent
+
+
+def test_gas_tap_stop_adds_the_stop_bits_once_the_dsc_brakes_a_crawl(cc, cs):
+  """Under STOPPING the DSC took 0.6 to 2.6 s to start on a rolling car and 0.35 s without (routes 185 on), so the
+  bits wait for it, and for stock's speed for them."""
+  assert all(stop_bits(d) == (0, 1, 0) for d in rolling_tap_stop(cc, cs, 0.3, v_ego=0.7, friction_braking=True))
+  sent = frames(step_long(cc, cs, accel=-0.1, v_ego=0.7, friction_braking=True, cruise_engaged=True), CRZ_INFO)
+  for _ in range(seconds(0.3)):
+    sent = frames(step_long(cc, cs, accel=-0.1, v_ego=0.4, friction_braking=True, cruise_engaged=True), CRZ_INFO) or sent
+  assert stop_bits(sent[-1]) == (1, 1, 0)
+  assert cc.accel_last == pytest.approx(-1.0)
+
+
+@pytest.mark.parametrize("radar_hold", [False, True])
+def test_gas_tap_stop_brakes_first_only_so_long(cc, cs, radar_hold):
+  sent = rolling_tap_stop(cc, cs, 3.0, v_ego=0.7, radar_hold=radar_hold, radar_accel=-0.3)
+  assert all(stop_bits(d) == (0, 1, 0) for d in sent[:seconds(1.4) // 2])
+  assert all(stop_bits(d) == (1, 1, 0) for d in sent[seconds(1.6) // 2:])
+  assert cc.accel_last == pytest.approx(-1.0)
 
 
 def test_gas_tap_stop_ends_once_the_brake_holds_the_car(cc, cs):

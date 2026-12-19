@@ -371,9 +371,13 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # A stop after a gas tap at a stop goes out at the stop command, through the radar's hold too (GasTapStop).
     stopping = CC.actuators.longControlState == LongCtrlState.stopping
     gas_tap_stop = self.gas_tap_stop.update(long_active, stopping, accel_req, CS.out.gasPressed, CS.out.vEgo,
-                                            CS.out.standstill and CS.friction_braking)
+                                            CS.out.standstill, CS.friction_braking)
     if gas_tap_stop:
       accel_req = min(accel_req, self.CP.stopAccel)
+    # Until the DSC brakes again the request carries no stop bits: under STOPPING it took 0.6 to 2.6 s to start
+    # braking a car that was already rolling, and 0.35 s without (GAS_TAP_ARM_FRAMES). They go back in at
+    # stock's speed for them, with the brake on.
+    brake_first = self.gas_tap_stop.brake_first
     on_radar = not long_active or (CS.radar_hold and not gas_tap_stop)
     if on_radar:
       # The PCM is on the radar's command; ours picks up from it.
@@ -396,7 +400,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # Under the radar's hold the panda takes our accel only with our stop bits beside it (mazda_race_build).
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel,
                                                      stopping=sm.stop_bits or (gas_tap_stop and CS.radar_hold),
-                                                     resume_unlatching=sm.resume_unlatching))
+                                                     resume_unlatching=sm.resume_unlatching and not brake_first,
+                                                     brake_first=brake_first))
       self.long_counter += 1
     elif CC_SP.raceReadMeasure and not CS.radar_acc_active and CS.out.standstill and self.frame % CarControllerParams.LONG_STEP == 0:
       can_sends.append(mazdacan.create_read_request(self.packer, self.long_counter, mazdacan.race_read_wave(self.race_read_requests)))
