@@ -11,8 +11,8 @@ from opendbc.car.mazda.angle import ANGLE_DRIVE_MODEL, ANGLE_MODEL_BODIES, ANGLE
                                     FB_ADDRS, LKAS_ADDR, MARKER, decode_m1
 from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, STEER_ACTUATOR_DELAY as ANGLE_STEER_ACTUATOR_DELAY, \
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
-from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, G46L_RADAR_FW, LKAS_LIMITS, STEER_TO_ZERO_EPS_FW, \
-  STEER_TO_ZERO_PLATFORMS, TORQUE_TUNES, CAR, CarControllerParams, MazdaFlags, MazdaSafetyFlags, WMI, platform_from_vin
+from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, LKAS_LIMITS, TORQUE_TUNES, CAR, CarControllerParams, MazdaFlags, \
+  MazdaSafetyFlags, WMI, g46l_radar, long_capable, platform_from_vin, steer_to_zero_eps
 from opendbc.car.vin import Vin, is_valid_vin
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
@@ -41,21 +41,13 @@ class CarInterface(CarInterfaceBase):
     ret.brand = "mazda"
     ret.safetyConfigs = [get_safety_config(structs.CarParams.SafetyModel.mazda)]
 
-    # The G46L is the one radar known never to publish 0x361-0x366 on bus 0: parsing its
-    # claimed bus would starve radarTracks behind a parser that never goes valid, so it runs
-    # vision-only. Any other radar keeps the platform's word — an unlisted newer revision of
-    # a working radar must not silently lose its tracks.
-    g46l_radar = any(fw.ecu == 'fwdRadar' and fw.fwVersion.rstrip(b'\x00') in G46L_RADAR_FW for fw in car_fw)
-    if g46l_radar:
+    g46l = g46l_radar(car_fw)
+    if g46l:
       ret.flags |= MazdaFlags.G46L_RADAR.value
-    ret.radarUnavailable = Bus.radar not in DBC[candidate] or g46l_radar
+    ret.radarUnavailable = Bus.radar not in DBC[candidate] or g46l
 
-    # Every gen1 Mazda EPS is the same hardware; only the firmware differs. Steer-to-zero follows
-    # the EPS firmware, so a donor-EPS swap carries it and older firmware in a 2022 body loses it.
-    # Only an unread EPS (docs, a failed query) falls back to the platform: a forced CX-5 2022 or CX-8
-    # fingerprint on an unlisted older EPS then gets the floor and its banner, not a silent latch.
     eps_fw = {fw.fwVersion for fw in car_fw if fw.ecu == 'eps'}
-    steer_to_zero = not eps_fw.isdisjoint(STEER_TO_ZERO_EPS_FW) or (not eps_fw and candidate in STEER_TO_ZERO_PLATFORMS)
+    steer_to_zero = steer_to_zero_eps(candidate, car_fw)
     # The panda enforces the measured envelope the controller runs on every gen1 EPS.
     ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.EPS_HW.value
     if steer_to_zero:
@@ -85,13 +77,12 @@ class CarInterface(CarInterfaceBase):
                       "eps_fw": sorted(fw.decode(errors="replace") for fw in eps_fw)})
         ret.dashcamOnly = True
 
-    # Alpha long by radar teardown: the radar is silenced over UDS (radar_session.py) and openpilot
-    # stands in for it, so there are no radar tracks. Offered wherever the platform has an MRCC radar.
-    # On any engine part openpilot read the driver may pick the race instead, unless the race is known
-    # not to work on it (opendbc/sunnypilot/car/mazda/long_mode.py). The EPS gate stays: a stock older EPS cuts lateral
-    # below 45 kph, so stop-and-go would run unsteered. The angle EPS is a steer-to-zero unit in either
-    # steering mode, so both modes run under angle steering too.
-    ret.alphaLongitudinalAvailable = steer_to_zero and (Bus.radar in DBC[candidate] or g46l_radar)
+    # Longitudinal by radar teardown: the radar is silenced over UDS (radar_session.py) and openpilot
+    # stands in for it, so there are no radar tracks. Whether it is on is settled before this runs
+    # (opendbc/sunnypilot/car/mazda/long_mode.py): the alpha switch, or on by default where the radar race is
+    # driven; the race then replaces the teardown there, or where the driver picks it. The angle EPS is a
+    # steer-to-zero unit in either steering mode, so both run under angle steering too.
+    ret.alphaLongitudinalAvailable = long_capable(candidate, car_fw)
     ret.openpilotLongitudinalControl = alpha_long and ret.alphaLongitudinalAvailable
     if ret.openpilotLongitudinalControl:
       ret.flags |= MazdaFlags.RADAR_TEARDOWN.value
@@ -104,7 +95,7 @@ class CarInterface(CarInterfaceBase):
       ret.longitudinalActuatorDelay = 0.5
 
     carlog.debug({"event": "mazdaRadarVerdict", "radarUnavailable": ret.radarUnavailable,
-                  "platformClaim": Bus.radar in DBC[candidate], "g46lRadar": g46l_radar, "steerToZeroEps": steer_to_zero})
+                  "platformClaim": Bus.radar in DBC[candidate], "g46lRadar": g46l, "steerToZeroEps": steer_to_zero})
 
     if 0x477 in fingerprint[0]:
       ret.flags |= MazdaFlags.HAS_BSM.value

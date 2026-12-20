@@ -20,7 +20,8 @@ from opendbc.car.mazda.carstate import CarState, CAM_LANEINFO_FRESH_FRAMES, FSC_
   STOCK_RADAR_GUARD_FRAMES
 from opendbc.car.mazda.interface import CarInterface
 from opendbc.car.mazda.values import CAR, CarControllerParams
-from opendbc.sunnypilot.car.mazda.long_mode import RADAR_MODE_PARAM, RADAR_MODE_RACE, RADAR_MODE_TEARDOWN, apply_long_mode
+from opendbc.car.car_helpers import get_car
+from opendbc.sunnypilot.car.mazda.long_mode import HOLD_KEPT, HOLD_PARAM, RADAR_MODE_PARAM, RADAR_MODE_RACE, RADAR_MODE_TEARDOWN, apply_long_mode
 
 DBC_NAME = "mazda_2017"
 
@@ -72,7 +73,7 @@ def radar_fw(version: bytes) -> structs.CarParams.CarFw:
   return car_fw(Ecu.fwdRadar, 0x764, version)
 
 
-# The test car's engine: a PX2 part the race is verified on (values.race_pcm), as on the CX-5 2022.
+# The test car's engine: a PX2 part, as on the CX-5 2022.
 TEST_PCM_FW = b'PX2G-188K2-H\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
 
 
@@ -88,9 +89,20 @@ def car_params(candidate=CAR.MAZDA_CX5_2022, alpha_long=False, car_fw=None, tear
   CP = CarInterface.get_params(candidate, gen_empty_fingerprint(), fw,
                                alpha_long=alpha_long, is_release=False, docs=False)
   CP.carFw = fw  # as get_car sets it
-  # the driver's choice, as setup_interfaces applies it before the interface is built
-  apply_long_mode(CP, {RADAR_MODE_PARAM: RADAR_MODE_TEARDOWN if teardown else RADAR_MODE_RACE})
+  # The driver's choice, as setup_interfaces applies it before the interface is built. On the alpha long
+  # interface, where the alpha switch and the radar method are both the driver's: the suite's cars are set up
+  # by the two of them. set_up_car is the car as its settings alone leave it.
+  apply_long_mode(CP, {HOLD_PARAM: HOLD_KEPT, RADAR_MODE_PARAM: RADAR_MODE_TEARDOWN if teardown else RADAR_MODE_RACE})
   return CP
+
+
+def set_up_car(candidate=CAR.MAZDA_CX5_2022, alpha_long=False, car_fw=None, params=None) -> structs.CarParams:
+  """CarParams as card gets them from the alpha switch and the car's settings: get_car itself, on a cached
+  fingerprint."""
+  cached = structs.CarParams(carVin="JM3KF0000N0000000", carFw=list(car_fw or []))
+  with structs.car.CarParams.from_bytes(cached.to_bytes()) as cached_params:
+    return get_car(lambda wait_for_one=False: [[]], lambda msgs: None, lambda obd: None, alpha_long, False, cached_params,
+                   str(candidate), [dict(params or {})]).CP
 
 
 def car_params_sp(CP, candidate=CAR.MAZDA_CX5_2022, alpha_long=False, car_fw=None) -> structs.CarParamsSP:
@@ -162,11 +174,12 @@ def car_control(enabled=None, long_active=True, lat_active=False, accel=0.5, tor
 
 
 def car_control_sp(handback=False, lead_d_rel=12.0, lead_v_rel=0.0, send_button=SendButtonState.none,
-                    mads_active=False, plan_accel=0., read_needed=False, read_measure=False) -> structs.CarControlSP:
+                    mads_active=False, plan_accel=0., read_needed=False, read_measure=False, race_off=False) -> structs.CarControlSP:
   cc_sp = structs.CarControlSP()
   cc_sp.stockEcuHandBack = handback
   cc_sp.raceReadNeeded = read_needed
   cc_sp.raceReadMeasure = read_measure or read_needed  # as card sets them
+  cc_sp.raceOff = race_off
   cc_sp.leadOne.dRel = lead_d_rel
   cc_sp.leadOne.vRel = lead_v_rel
   cc_sp.intelligentCruiseButtonManagement.sendButton = send_button

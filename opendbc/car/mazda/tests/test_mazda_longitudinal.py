@@ -147,6 +147,19 @@ def test_the_radar_keeps_the_car_until_the_read_is_measured(cc, cs):
   assert cc.stock_ecu_state == StockEcuState.NOT_NEEDED
 
 
+def test_the_radar_keeps_the_car_once_the_race_is_off(cc, cs):
+  """A car taken off the race mid-drive (CarControlSP.raceOff, which card sends with the read requests cleared): no
+  accel request while engaged, none at a stop, and longitudinal reported as handed back to the car's cruise."""
+  for _ in range(40):
+    sends = step_long(cc, cs, race_off=True, accel=0.5, cruise_engaged=True, v_ego=10.)
+    assert frame(sends, CRZ_INFO) is None
+  for _ in range(40):
+    sends = step_long(cc, cs, race_off=True, long_active=False, enabled=False, long_state=OFF,
+                      radar_acc_active=False, standstill=True)
+    assert frame(sends, CRZ_INFO) is None
+  assert cc.stock_ecu_state == StockEcuState.HANDED_BACK
+
+
 def test_a_car_with_an_earlier_drives_read_measures_without_waiting(cc, cs):
   """raceReadMeasure alone: the requests go out at a stop with the cruise off, and nothing is held back."""
   off = dict(long_active=False, enabled=False, long_state=OFF, radar_acc_active=False)
