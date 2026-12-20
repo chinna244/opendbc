@@ -223,9 +223,9 @@ class TestDetection:
               "tireStiffnessRearPerMass", "rotationalInertiaPerMass"):
       assert getattr(CP, k) == pytest.approx(getattr(ref, k)), k
     # the driving model: the row's body with the fitted steer ratio and understeer; the limits keep the row's model
-    assert CP.steerRatio == pytest.approx(angle.ANGLE_DRIVE_STEER_RATIO)
+    assert CP.steerRatio == pytest.approx(angle.ANGLE_DRIVE_MODEL[CAR.MAZDA_CX5][0])
     assert CP.wheelbase == pytest.approx(angle.PANDA_WHEELBASE)
-    assert calc_slip_factor(VehicleModel(CP)) == pytest.approx(-0.0012, rel=2e-3)
+    assert calc_slip_factor(VehicleModel(CP)) == pytest.approx(-0.0014, rel=2e-3)
     assert calc_slip_factor(angle.panda_vm()) == pytest.approx(angle.PANDA_SLIP_FACTOR, rel=1e-6)
     # at speed it asks for more angle per lateral accel than the row, so the row's angle limits never allow more
     for v in (15., 20., 30., 40.):
@@ -236,15 +236,25 @@ class TestDetection:
     assert stock.tireStiffnessFactor == pytest.approx(0.7) and stock.steerControlType == structs.CarParams.SteerControlType.torque
 
   @pytest.mark.parametrize("car", [c for c in CAR if c not in (CAR.MAZDA_CX5, CAR.MAZDA_CX5_2022)])
-  def test_angle_eps_in_any_other_mazda_steers_with_its_own_specs(self, car):
+  def test_angle_eps_in_any_other_mazda_steers_with_its_own_body(self, car):
     # owner 2026-12-07: the EPS is the requirement, any Mazda; the panda row stays the CX-5's
+    from opendbc.car.vehicle_model import VehicleModel
     CP = _get_params([ANGLE_FW], car)
     assert not CP.dashcamOnly
     assert CP.flags & MazdaFlags.ANGLE_EPS and CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.ANGLE
     assert CP.steerControlType == structs.CarParams.SteerControlType.angle
     own = car.config.specs
-    assert CP.wheelbase == pytest.approx(own.wheelbase) and CP.steerRatio == pytest.approx(own.steerRatio)
-    assert CP.tireStiffnessFactor == pytest.approx(own.tireStiffnessFactor)
+    assert CP.wheelbase == pytest.approx(own.wheelbase)
+    sr, tsf = angle.ANGLE_DRIVE_MODEL.get(str(car), (own.steerRatio, own.tireStiffnessFactor))
+    assert CP.steerRatio == pytest.approx(sr) and CP.tireStiffnessFactor == pytest.approx(tsf)
+    # the fitted model needs at least the platform specs' angle at speed, never less
+    stock = _get_params([STOCK_FW], car)
+    for v in (15., 20., 30., 40.):
+      assert VehicleModel(CP).get_steer_from_curvature(1. / v ** 2, v, 0.) >= VehicleModel(stock).get_steer_from_curvature(1. / v ** 2, v, 0.), v
+
+  def test_angle_drive_model_platforms_exist(self):
+    assert set(angle.ANGLE_DRIVE_MODEL) <= {str(c) for c in CAR}
+    assert set(angle.ANGLE_MODEL_BODIES) <= set(angle.ANGLE_DRIVE_MODEL)
 
   def test_unknown_modified_image_is_dashcam(self):
     for fw in (b'KSD5+3210X+Z+00' + b'\x00' * 9, b'KBST+3210X+A+00' + b'\x00' * 9):

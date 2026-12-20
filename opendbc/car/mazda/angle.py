@@ -182,24 +182,34 @@ PANDA_WHEELBASE = 2.698
 # What angle mode needs is the 2022-25 EPS (KSD5, ANGLE_EPS_FW), on any Mazda (owner, 2026-12-07; a 2021 CX-5
 # carries it). The KF CX-5 bodies (2017-25) run on the CX-5 2022's vehicle model (interface.py), the one the panda
 # row is: same body and rack; the 2017-21 specs differ only in tire stiffness (0.7, never tuned) and wheelbase.
-# Every other body steers with its own specs, under the panda and EPS rows built for the CX-5: on a body whose
-# steerRatio x wheelbase is smaller they allow more lateral accel and jerk than intended (owner-accepted 2026-12-07:
-# Mazda3 x1.29, Mazda6 x1.11; CX-9 / CX-8 x0.95, stricter).
+# Every other body keeps its own wheelbase, under the panda and EPS rows built for the CX-5: on a body that needs less
+# wheel angle per lateral accel they allow more lateral accel and jerk than intended (owner-accepted 2026-12-07:
+# Mazda3 x1.29, Mazda6 x1.11; CX-9 / CX-8 x0.95, stricter; measured on the cars' own drives the Mazda3 is x1.2-1.3).
 ANGLE_MODEL_BODIES = ("MAZDA_CX5_2022", "MAZDA_CX5")
 ANGLE_MODEL_PLATFORM = "MAZDA_CX5_2022"
 
-# The model openpilot steers those bodies with (CarParams: the curvature to angle conversion and the measured curvature)
-# is not the panda row's. The row's (steerRatio 18.1, slip factor -0.00062) has the car making 7 % more lateral accel than
-# the model at 20-40 km/h and 15-18 % less at 80-125 km/h; paramsd's angle offset covered the gap about 3 s late in every
-# highway curve (four cars' V5.1 / V5.2 drives, 2026-12-19). Fitted on curves with under 0.6 deg of road bank, where the
-# roll term does not enter: steerRatio 16.6 and a slip factor of -0.0012, which is tire stiffness 0.518 of the platform's
-# (the slip factor scales with its inverse). Banked highway curves, where the bank carries 30-40 % of the lateral accel,
-# would take -0.0015: with -0.0012 they stay 5-8 % short, and unbanked ones are not oversteered. The limits stay on the
-# row's model (get_safety_CP), as the panda and the EPS rows do: at speed the driving model asks for more angle per
-# lateral accel than the row, so the same angle limits allow less of it (about 2.9 m/s^2 at 113 km/h, 3.45 at 60, 3.86
-# at 20, where the row's model says 3.6).
-ANGLE_DRIVE_STEER_RATIO = 16.6
-ANGLE_DRIVE_TIRE_STIFFNESS = 0.518
+# The model openpilot steers with on the angle EPS (CarParams: the curvature to angle conversion and the measured
+# curvature), per platform: (steerRatio, tireStiffnessFactor). The platform rows (CX-5 18.1 / -0.00062, CX-9 17.6 /
+# -0.00082, Mazda3 14.0 / -0.00089) under-read the understeer: the cars need 12-50 % more angle than they predict at
+# 80-125 km/h, and paramsd's angle offset covered the gap about 3 s late in every highway curve. Fitted on steady curves
+# from yaw rate and speed against SAS, per car, every route with its own offset (2026-12-20):
+#  - CX-5 (KF, 2017-25; 8 cars, angle and torque mode): slip factor -0.0014 (tire stiffness 0.444 of the platform's;
+#    the slip factor scales with its inverse), steer ratio 16.2. Single cars fit -0.0012 to -0.0018 and 15.3 to 17.5;
+#    paramsd learns each car's ratio, the shape is what it cannot learn. The roll term uses the same slip factor and
+#    fits 1.1x this one's (the platform row's was 2x too weak). 16.6 / -0.0012 left 5-10 % at 60-125 km/h.
+#  - CX-9 / CX-8 (TC body; one angle car, 54 segments, two torque cars agree): 17.9 / -0.0012 (0.477).
+#  - Mazda3 (BM; one torque car, mostly 100+ km/h): 15.5 / -0.0011 (0.565). Thin below 80 km/h.
+#  - Mazda6 and the KE CX-5 keep their specs: too little data to move them.
+# The limits stay on the row's model (get_safety_CP), as the panda and the EPS rows do: they bound the wheel angle,
+# so the lateral accel they allow is the car's, whatever model openpilot steers with.
+ANGLE_DRIVE_MODEL = {
+  "MAZDA_CX5_2022": (16.2, 0.444),
+  "MAZDA_CX5": (16.2, 0.444),
+  "MAZDA_CX9": (17.9, 0.477),
+  "MAZDA_CX9_2021": (17.9, 0.477),
+  "MAZDA_CX8_2023": (17.9, 0.477),
+  "MAZDA_3": (15.5, 0.565),
+}
 
 # ---- CarParams for the angle EPS (interface.py) ----
 # steerActuatorDelay: openpilot's lagd starts from it plus 0.2 s and measures desired lateral accel (controlsState

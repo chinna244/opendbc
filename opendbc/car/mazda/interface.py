@@ -7,7 +7,7 @@ from opendbc.car.mazda.carcontroller import CarController
 from opendbc.car.mazda.carstate import CarState
 from opendbc.car.mazda.mazdacan import crz_info_accel
 from opendbc.car.mazda.radar_interface import RadarInterface
-from opendbc.car.mazda.angle import ANGLE_DRIVE_STEER_RATIO, ANGLE_DRIVE_TIRE_STIFFNESS, ANGLE_MODEL_BODIES, ANGLE_MODEL_PLATFORM, \
+from opendbc.car.mazda.angle import ANGLE_DRIVE_MODEL, ANGLE_MODEL_BODIES, ANGLE_MODEL_PLATFORM, \
                                     FB_ADDRS, LKAS_ADDR, MARKER, decode_m1
 from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, STEER_ACTUATOR_DELAY as ANGLE_STEER_ACTUATOR_DELAY, \
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
@@ -72,12 +72,13 @@ class CarInterface(CarInterfaceBase):
         ret.flags |= MazdaFlags.ANGLE_EPS.value
         ret.steerControlType = structs.CarParams.SteerControlType.angle
         if str(candidate) in ANGLE_MODEL_BODIES:
-          # the CX-5 2022's body on the CX-5 bodies the panda row was built for, steered with the fitted driving model
-          # (angle.py ANGLE_DRIVE_*); the limits keep the row's own model (angle.get_safety_CP)
+          # the CX-5 2022's body on the CX-5 bodies the panda row was built for
           model = CAR[ANGLE_MODEL_PLATFORM].config.specs
-          ret.wheelbase, ret.steerRatio = model.wheelbase, ANGLE_DRIVE_STEER_RATIO
+          ret.wheelbase = model.wheelbase
           ret.centerToFront = model.wheelbase * model.centerToFrontRatio
-          ret.tireStiffnessFactor = ANGLE_DRIVE_TIRE_STIFFNESS
+        if str(candidate) in ANGLE_DRIVE_MODEL:
+          # steered with the fitted driving model (angle.py); the limits keep the row's own model (angle.get_safety_CP)
+          ret.steerRatio, ret.tireStiffnessFactor = ANGLE_DRIVE_MODEL[str(candidate)]
         ret.safetyConfigs[0].safetyParam |= MazdaSafetyFlags.ANGLE.value
       else:
         carlog.error({"event": "mazdaModifiedEps", "hint": "dashcamOnly: modified EPS firmware not supported on this platform",
