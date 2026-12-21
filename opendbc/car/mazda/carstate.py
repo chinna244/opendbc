@@ -448,7 +448,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.angle_fb.update(speed_kph=self.eps_speed * CV.MS_TO_KPH)
       self.angle_at_limit = self.angle_fb.at_limit
       self.angle_fb.offset_check(self.sas_deg)
-      self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on)
+      self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on,
+                              self.lkas_effective)
 
     if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS:
       # LKAS is enabled at 52kph going up and disabled at 45kph going down

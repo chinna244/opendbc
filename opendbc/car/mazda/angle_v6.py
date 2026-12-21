@@ -15,8 +15,11 @@ values to carStateSP for the logs and zoomlink's angle report. A failure inside 
 - Page LIMIT's flags counted over the drive (D06 section 9 item 8): ZONE, TWIN and RATE pages, and those that came while no
   hand was on the wheel (D02 section 10 stops a stage on a flag set hands-off).
 - The wheel rate from this side's own 0x082 angle against 1.5 x rate_row(v) + 5 deg/s (D02 section 5, the rate half the EPS
-  does not enforce), while the EPS steers: excursions, those hands-off, and the largest rate over the threshold.
+  does not enforce), while the EPS steers: excursions, those hands-off, and the largest rate over the threshold. A second
+  count against D02 section 10's stop line, 1.5 x rate_row(v) with no offset, hands-off only (D11 H3, G7).
 - The EPS's speed (SPEED page SPD_USED) against carState's (vEgoRaw, the wheel speeds; D02 F6, recommended log-only).
+- 0x241's applied command against the ceiling, frame by frame (D11 H2): a frame over the line the EPS quantizes the
+  applied limit to, at the lower of the last two SPEED pages' speeds, while the EPS steers and in its release tail.
 """
 from collections import deque
 
@@ -37,9 +40,10 @@ SPEED_MAX_RAW = 600
 # the ROM's slot-path limit table (the stock code interpolates it into 0xFFF8504E, the cave's L): stock (K) and raised (R)
 ROM_AXIS = (20, 40, 60, 80, 100, 120, 160, 200, 240)
 ROM_VALS = {"K": (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862),
-            "R": (2208, 2208, 1900, 1720, 1360, 1300, 1095, 1025, 862)}
+            "R": (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862)}       # D09 1.2 (the 200 knot 862, D11 H1)
 
-# ---- the four images (D03_tables.json "images", 2026-12-21), by the name angle.V6_IMAGES gives each listed CAL_ID ----
+# ---- the four images (D03_tables.json "images", 2026-12-21; R-S1 and R-S2 D07's C1 and C2: stock rows to the 40 km/h
+# knot, rl6 909 counts/s at every knot), by the name angle.V6_IMAGES gives each listed CAL_ID ----
 # rom: the ROM table variant; d_max: the main calibration's; raise_mask: the assist sets the raised rows apply to;
 # ceil6 (u) and rl6 (rl_q10) on AXIS6
 V6_ROWS = {
@@ -47,10 +51,10 @@ V6_ROWS = {
            "rl6": (5296, 5296, 5296, 5296, 5296, 5296)},
   "R-S0": {"rom": "R", "d_max": 1724, "raise_mask": 0x120, "ceil_floor": 862, "ceil6": (1724, 1724, 1379, 345, 345, 345),
            "rl6": (5296, 5296, 5296, 5296, 5296, 5296)},
-  "R-S1": {"rom": "R", "d_max": 2208, "raise_mask": 0x120, "ceil_floor": 862, "ceil6": (1951, 1951, 1379, 964, 964, 862),
-           "rl6": (8238, 8238, 6496, 5412, 5412, 5296)},
-  "R-S2": {"rom": "R", "d_max": 2208, "raise_mask": 0x020, "ceil_floor": 862, "ceil6": (2208, 2208, 1720, 1247, 1078, 862),
-           "rl6": (12817, 10487, 7865, 5534, 5534, 5296)},
+  "R-S1": {"rom": "R", "d_max": 2208, "raise_mask": 0x120, "ceil_floor": 862, "ceil6": (1724, 1724, 1379, 964, 964, 862),
+           "rl6": (5296, 5296, 5296, 5296, 5296, 5296)},
+  "R-S2": {"rom": "R", "d_max": 2208, "raise_mask": 0x020, "ceil_floor": 862, "ceil6": (1724, 1724, 1379, 1247, 1078, 862),
+           "rl6": (5296, 5296, 5296, 5296, 5296, 5296)},
 }
 
 # ---- D02 section 5: the wheel-rate flag ----
@@ -60,6 +64,10 @@ RATE_WINDOW = 5                    # carState frames the wheel rate is taken ove
 RATE_Q8_CAP = 40960                # rate_row's cap, 250 deg/s in A/tick Q8
 A_PER_TGT = 16                     # A (1/160 deg) per 0.1 deg
 PANDA_RT_FRAMES_PER_S = 128        # the panda's sustained target rate (frames/s), as the spec's rate_row takes it
+
+# ---- D11 H2: 0x241 against the ceiling ----
+LKAS_Q = 5912                      # the EPS's own 0x241 quantization (STOCK_LIMITS): raw = u x 5912 >> 15 + 0x200
+TAIL_S = 0.9                       # the release tail judged after the last steering frame (216 ticks = 0.864 s)
 
 
 def image_of(firmware: tuple[int, int] | None) -> str | None:
@@ -100,6 +108,20 @@ def applied_limit(image: str, v_raw: int, raised: bool) -> int:
   row = V6_ROWS[image]
   t = max(interp6(row["ceil6"], v_raw), row["ceil_floor"]) if raised else max(interp6(STK6, v_raw), STK_FLOOR)
   return min(row["d_max"], t, rom_limit(v_raw, row["rom"]))
+
+
+def cal_over_rom(image: str, rows: dict | None = None) -> list[int]:
+  """D11 H4: the raw speeds 0..600 where an image's raised ceiling (max(interp6(ceil6), ceil_floor), under d_max) is above
+  its ROM limit: there the ROM binds and STOCK_CLIP may set. rows: another row set (V6_ROWS by default)."""
+  row = (rows or V6_ROWS)[image]
+  return [v for v in range(SPEED_MAX_RAW + 1)
+          if min(row["d_max"], max(interp6(row["ceil6"], v), row["ceil_floor"])) > rom_limit(v, row["rom"])]
+
+
+def ceiling_line(limit_u: int) -> int:
+  """The 0x241 step (raw - 0x200) the EPS quantizes a limit of limit_u to, with one unit of margin: a frame above it on the
+  positive side (below its negative on the other) is over the ceiling."""
+  return ((limit_u + 1) * LKAS_Q) >> 15
 
 
 def applied_slew(image: str, v_raw: int, raised: bool) -> int:
@@ -161,20 +183,33 @@ class LimitWatch:
     self.rate_excursions_hands_off = 0
     self.rate_ratio_max = 0.
     self.in_excursion = False
+    # the same window against D02 section 10's stop line (1.5 x rate_row, no offset), hands-off only
+    self.rate_excursions_stop_hands_off = 0
+    self.in_stop_excursion = False
+    # 0x241 against the ceiling: the previous SPEED page's speed (the bracket's other end), judged frames over the line,
+    # the largest excess (raw steps), and the release tail (frames since the last steering frame, 0x241 read 0 since)
+    self.v_raw_prev: int | None = None
+    self.ceiling_over_frames = 0
+    self.ceiling_over_max = 0
+    self.tail_frames: int | None = None
+    self.tail_zero = False
 
-  def update(self, fb: angle.AngleFeedback, v_ego_raw: float, wheel_deg: float, pressed: bool) -> None:
+  def update(self, fb: angle.AngleFeedback, v_ego_raw: float, wheel_deg: float, pressed: bool,
+             lkas_effective: float | None = None) -> None:
     """fb: this frame's feedback (after its update); v_ego_raw, wheel_deg: carState vEgoRaw and steeringAngleDeg (0x082);
-    pressed: a hand on the wheel (steeringPressed or the sustained HandsOn)."""
+    pressed: a hand on the wheel (steeringPressed or the sustained HandsOn); lkas_effective: 0x241 LKAS_EFFECTIVE (counts,
+    4 per raw step), None when not read."""
     if not self.enabled:
       return
     try:
-      self._update(fb, v_ego_raw, wheel_deg, pressed)
+      self._update(fb, v_ego_raw, wheel_deg, pressed, lkas_effective)
     except Exception:
       # logs only: whatever went wrong stays here
       self.enabled = False
       carlog.exception("mazdaAngleEpsLimitWatch")
 
-  def _update(self, fb: angle.AngleFeedback, v_ego_raw: float, wheel_deg: float, pressed: bool) -> None:
+  def _update(self, fb: angle.AngleFeedback, v_ego_raw: float, wheel_deg: float, pressed: bool,
+              lkas_effective: float | None = None) -> None:
     self.image = image_of(fb.firmware)
     if fb.limit_pages != self.limit_pages and fb.limit is not None:
       self.limit_pages = fb.limit_pages
@@ -186,6 +221,7 @@ class LimitWatch:
       self.flag_pages_hands_off += (page["zone"] or page["twin"] or page["rate"]) and not pressed
     if fb.speed is not None and fb.speed_ns != self.speed_ns:
       self.speed_ns = fb.speed_ns
+      self.v_raw_prev = self.v_raw
       self.v_raw = round(fb.speed["speed_used_kph"] * 2)
       self.speed_diff = fb.speed["speed_used_kph"] - v_ego_raw * 3.6
       self.speed_diff_max = max(self.speed_diff_max, abs(self.speed_diff))
@@ -196,10 +232,12 @@ class LimitWatch:
     else:
       self.dlim = self.slew = None
 
-    self.angles.append(wheel_deg)
     steering = fb.fresh and fb.reason in angle.DRIVE_REASONS
+    self._ceiling(steering, lkas_effective)
+
+    self.angles.append(wheel_deg)
     if not steering or len(self.angles) <= RATE_WINDOW:
-      self.in_excursion = False
+      self.in_excursion = self.in_stop_excursion = False
       return
     rate = abs(self.angles[-1] - self.angles[0]) / (RATE_WINDOW * DT_CTRL)
     v_raw = self.v_raw if self.v_raw is not None else round(v_ego_raw * 3.6 * 2)
@@ -210,6 +248,30 @@ class LimitWatch:
       self.rate_excursions += 1
       self.rate_excursions_hands_off += not pressed
     self.in_excursion = over
+    over_stop = rate > RATE_K * rate_row_deg_s(v_raw)
+    if over_stop and not self.in_stop_excursion:
+      self.rate_excursions_stop_hands_off += not pressed
+    self.in_stop_excursion = over_stop
+
+  def _ceiling(self, steering: bool, cnt: float | None) -> None:
+    """D11 H2: a judged frame (the EPS steers, or within TAIL_S after it stopped and before 0x241 reads 0) whose 0x241 step
+    is beyond the line of the applied limit at the lower of the last two SPEED pages' speeds."""
+    if steering:
+      self.tail_frames, self.tail_zero = 0, False
+    elif self.tail_frames is not None:
+      self.tail_frames += 1
+      if cnt is not None and round(cnt) == 0:
+        self.tail_zero = True
+    judged = steering or (self.tail_frames is not None and self.tail_frames * DT_CTRL <= TAIL_S + 1e-9 and not self.tail_zero)
+    if not judged or cnt is None or self.image is None or self.v_raw is None:
+      return
+    v_lo = self.v_raw if self.v_raw_prev is None else min(self.v_raw, self.v_raw_prev)
+    limit = applied_limit(self.image, v_lo, self.raised)
+    step = round(cnt / 4)
+    over = max(step - ceiling_line(limit), ((-(limit + 1) * LKAS_Q) >> 15) - step)
+    if over > 0:
+      self.ceiling_over_frames += 1
+      self.ceiling_over_max = max(self.ceiling_over_max, over)
 
 
 assert all(len(r["ceil6"]) == len(r["rl6"]) == len(AXIS6) for r in V6_ROWS.values())

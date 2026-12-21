@@ -24,6 +24,23 @@ from opendbc.car.mazda.tests.test_mazda_angle_stack import AngleEpsCar, _sine, p
 # the spec's consts (eps_angle cfw spec30, V6 on) and D03's tables, read only by the tests that check a value against them
 SPEC30 = os.environ.get("EPS_SPEC30_DIR", "")
 D03_JSON = os.environ.get("EPS_D03_JSON", "")
+# D09's tables (the ROM R row, D11 H1): EPS_D09_JSON, else beside D03's
+D09_JSON = os.environ.get("EPS_D09_JSON") or (os.path.join(os.path.dirname(D03_JSON), "D09_tables.json") if D03_JSON else "")
+# D03's raised rows (2026-12-21), which D07 replaced for R-S1 and R-S2: cal_over_rom is checked on them against D09 8
+D03_ROWS = {"R-S1": {**angle_v6.V6_ROWS["R-S1"], "ceil6": (1951, 1951, 1379, 964, 964, 862)},
+            "R-S2": {**angle_v6.V6_ROWS["R-S2"], "ceil6": (2208, 2208, 1720, 1247, 1078, 862)}}
+# the spec's name for each image's calibration: R-S1 and R-S2 carry D07's rows (consts V6_D07)
+SPEC_CAL = {"K-S0": "K-S0", "R-S0": "R-S0", "R-S1": "R-S1-d07", "R-S2": "R-S2-d07"}
+
+
+def _ranges(vs):
+  out = []
+  for v in vs:
+    if out and out[-1][1] == v - 1:
+      out[-1][1] = v
+    else:
+      out.append([v, v])
+  return out
 LIMIT_KEYS = {"set_id", "env_k", "limit_flags", "raised", "c6_ok", "zone", "twin", "rel_x", "rate"}
 
 
@@ -236,14 +253,49 @@ class TestTables:
         assert angle_v6.applied_slew(name, v, True) == 909
 
   def test_raised_rows(self):
-    # spot values: R-S1 at 0 km/h is its ceil6 knot; R-S2 at 30 km/h is held by the ROM (1900 < its cal row); 120 km/h stock
-    assert [angle_v6.applied_limit("R-S1", v, True) for v in (0, 40, 80, 240, 600)] == [1951, 1951, 1379, 862, 862]
-    assert angle_v6.applied_limit("R-S2", 60, True) == 1900 == angle_v6.rom_limit(60, "R")
-    assert [angle_v6.applied_slew("R-S2", v, True) for v in (0, 40, 80, 120, 240)] == [2200, 1800, 1350, 950, 909]
-    assert [angle_v6.applied_slew("R-S1", v, True) for v in (0, 80, 120, 600)] == [1414, 1115, 929, 909]
+    # D07's C1 / C2: the stock rows to the 40 km/h knot, raised from 60 km/h; R-S2 at 100 km/h is held by the ROM (862 < its
+    # cal row); the slew is stock's 909 counts/s at every knot
+    assert [angle_v6.applied_limit("R-S1", v, True) for v in (0, 40, 80, 120, 240, 600)] == [1724, 1724, 1379, 964, 862, 862]
+    assert [angle_v6.applied_limit("R-S2", v, True) for v in (0, 40, 80, 120, 160)] == [1724, 1724, 1379, 1247, 1078]
+    assert angle_v6.applied_limit("R-S2", 200, True) == 862 == angle_v6.rom_limit(200, "R")
     for name in angle_v6.V6_ROWS:
+      assert [angle_v6.applied_slew(name, v, True) for v in range(angle_v6.SPEED_MAX_RAW + 1)] == [909] * 601, name
       for v in range(angle_v6.SPEED_MAX_RAW + 1):
         assert angle_v6.applied_limit(name, v, True) <= min(2208, angle_v6.rom_limit(v, angle_v6.V6_ROWS[name]["rom"]))
+
+  def test_rom_r_is_d09s(self):
+    # D11 H1: the 200 knot is 862 (D09 1.2), so the ROM line is 862 from 100 km/h; a raised row is min(row, ROM) everywhere
+    assert angle_v6.ROM_VALS["R"] == (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862)
+    assert all(angle_v6.rom_limit(v, "R") == 862 for v in range(200, 601))
+    assert angle_v6.rom_limit(199, "R") > 862
+    row = angle_v6.V6_ROWS["R-S1"]
+    for v in range(angle_v6.SPEED_MAX_RAW + 1):
+      want = min(row["d_max"], max(angle_v6.interp6(row["ceil6"], v), row["ceil_floor"]), angle_v6.rom_limit(v, "R"))
+      assert angle_v6.applied_limit("R-S1", v, True) == want, v
+
+  def test_rom_r_against_d09(self):
+    if not D09_JSON or not os.path.exists(D09_JSON):
+      pytest.skip("EPS_D09_JSON does not name decisions/D09_tables.json")
+    with open(D09_JSON) as f:
+      d09 = json.load(f)
+    assert tuple(d09["rom"]["rom_r_vals"]) == angle_v6.ROM_VALS["R"] and tuple(d09["rom"]["axis_raw"]) == angle_v6.ROM_AXIS
+    # D09 8's ranges are on D03's rows
+    for name, want in d09["cal_over_rom_raw_ranges"].items():
+      if name in angle_v6.V6_ROWS:
+        assert _ranges(angle_v6.cal_over_rom(name, {**angle_v6.V6_ROWS, **D03_ROWS})) == want, name
+
+  def test_cal_over_rom(self):
+    # D11 H4: where the ROM binds (STOCK_CLIP may set). On D03's rows: D09 8's ranges; on D07's rows (the stock rows to 40
+    # km/h) R-S2's low ranges are gone
+    rows = {**angle_v6.V6_ROWS, **D03_ROWS}
+    assert _ranges(angle_v6.cal_over_rom("R-S1", rows)) == [[189, 239]]
+    assert _ranges(angle_v6.cal_over_rom("R-S2", rows)) == [[41, 79], [81, 113], [166, 239]]
+    assert [_ranges(angle_v6.cal_over_rom(n)) for n in ("K-S0", "R-S0", "R-S1", "R-S2")] == [[], [], [[189, 239]], [[166, 239]]]
+    for name in angle_v6.V6_ROWS:
+      over = set(angle_v6.cal_over_rom(name))
+      for v in range(angle_v6.SPEED_MAX_RAW + 1):
+        rom = angle_v6.rom_limit(v, angle_v6.V6_ROWS[name]["rom"])
+        assert (angle_v6.applied_limit(name, v, True) == rom and v in over) or v not in over, (name, v)
 
   def test_rate_line(self):
     # 1.5 x rate_row + 5 deg/s; rate_row 250 deg/s (the cap) at a crawl, the panda's sustained rate above it
@@ -258,12 +310,16 @@ class TestTables:
                                                                   angle_v6.RL6_CAP)
     assert (C.STOCK_LIM_AXIS, C.STOCK_LIM_VALS, C.ROM_R_VALS) == (angle_v6.ROM_AXIS, *angle_v6.ROM_VALS.values())
     for name, row in angle_v6.V6_ROWS.items():
-      cal = C.V6_CALS[name]
+      cal = C.V6_CALS[SPEC_CAL[name]]
       c6 = cal["cal6"]
       assert (row["rom"], row["d_max"], row["raise_mask"], row["ceil_floor"], list(row["ceil6"]), list(row["rl6"])) == \
         ("KR"[cal["rom_variant"]], cal["main"]["d_max"], c6["raise_mask"], c6["ceil_floor"], c6["ceil6"], c6["rl6"]), name
       for v in range(C.SPEED_MAX_RAW + 1):
-        assert angle_v6.applied_limit(name, v, True) == min(C.cal_row_v6(name, v), C.rom_limit(v, cal["rom_variant"])), (name, v)
+        assert angle_v6.applied_limit(name, v, True) == min(C.cal_row_v6(SPEC_CAL[name], v), C.rom_limit(v, cal["rom_variant"])), \
+          (name, v)
+      # the spec's accepted ROM excess (V6_ROM_EXCEED, the firmware's exact ROM line) within one raw speed of cal_over_rom
+      spec = set(C.V6_ROM_EXCEED[SPEC_CAL[name]][0])
+      assert spec <= set(angle_v6.cal_over_rom(name)) and len(set(angle_v6.cal_over_rom(name)) - spec) <= 1, name
     for tab in [angle_v6.STK6, *(r["ceil6"] for r in angle_v6.V6_ROWS.values()), *(r["rl6"] for r in angle_v6.V6_ROWS.values())]:
       assert [angle_v6.interp6(tab, v) for v in range(601)] == [C.interp6(tab, v) for v in range(601)]
     rate_row = C.gen_rate_row()
@@ -274,8 +330,12 @@ class TestTables:
       pytest.skip("EPS_D03_JSON does not name decisions/D03_tables.json")
     with open(D03_JSON) as f:
       d03 = json.load(f)
-    assert tuple(d03["rom"]["rom_r_vals"]) == angle_v6.ROM_VALS["R"] and tuple(d03["cal6_axis_raw"]) == angle_v6.AXIS6
+    # D03's ROM R row and its R-S1 / R-S2 rows are superseded (D09 1.2, D07): its S0 rows and axis stand
+    assert tuple(d03["cal6_axis_raw"]) == angle_v6.AXIS6
     for name, img in d03["images"].items():
+      if name not in ("K-S0", "R-S0"):
+        assert {**angle_v6.V6_ROWS, **D03_ROWS}[name]["ceil6"] == tuple(img["cal6"]["ceil6"]), name
+        continue
       row, c6 = angle_v6.V6_ROWS[name], img["cal6"]
       assert (row["rom"], row["d_max"], row["raise_mask"], row["ceil_floor"], list(row["ceil6"]), list(row["rl6"])) == \
         (d03["rom"]["variants"][str(img["rom_variant"])]["name"], img["main"]["d_max"], c6["raise_mask"], c6["ceil_floor"],
@@ -296,13 +356,13 @@ class WatchRun:
     for _ in READY_CTRS:
       self.step()
 
-  def step(self, wheel=0., v_kph=50., pressed=False, page=None, reason=None):
+  def step(self, wheel=0., v_kph=50., pressed=False, page=None, reason=None, cnt=None):
     self.c = angle.next_counter(self.c)
     frames = [(angle.FB_FAST_ADDR, fast(self.c, self.reason if reason is None else reason))]
     if page is not None:
       frames.insert(0, (angle.FB_SLOW_ADDR, page(self.c)))
     _feed(self.fb, frames, speed=v_kph)
-    self.w.update(self.fb, v_kph / 3.6, wheel, pressed)
+    self.w.update(self.fb, v_kph / 3.6, wheel, pressed, cnt)
 
 
 class TestWatch:
@@ -333,9 +393,9 @@ class TestWatch:
     # no LIMIT page yet: not raised, the stock line
     assert (r.w.v_raw, r.w.dlim, r.w.slew) == (40, angle_v6.applied_limit("R-S1", 40, False), 909)
     r.step(page=lambda c: limit_frame(c, raised=True))
-    assert (r.w.dlim, r.w.slew) == (1951, 1414)
+    assert (r.w.dlim, r.w.slew) == (1724, 909)
     r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(60.)), v_kph=60.)
-    assert (r.w.dlim, r.w.slew) == (angle_v6.applied_limit("R-S1", 120, True), angle_v6.applied_slew("R-S1", 120, True)) == (964, 929)
+    assert (r.w.dlim, r.w.slew) == (angle_v6.applied_limit("R-S1", 120, True), angle_v6.applied_slew("R-S1", 120, True)) == (964, 909)
     r.step(page=lambda c: limit_frame(c, raised=False, c6_ok=False))
     assert (r.w.dlim, r.w.slew) == (angle_v6.applied_limit("R-S1", 120, False), 909)
 
@@ -369,6 +429,91 @@ class TestWatch:
     ramp(20, 0.)
     ramp(30, 2. * limit, reason=Reason.NO_REQUEST)   # not steering: not counted
     assert (r.w.rate_excursions, r.w.rate_ratio_max) == (2, pytest.approx(1.3))
+
+  def test_wheel_rate_stop_line_hands_off(self):
+    # D11 H3: 1.5 x rate_row with no offset (153.6 deg/s at 50 km/h), counted hands-off only; the D02 5 counter unchanged
+    stop, limit = angle_v6.RATE_K * angle_v6.rate_row_deg_s(100), angle_v6.rate_limit_deg_s(100)
+    assert stop == pytest.approx(153.6, abs=0.01) and limit - stop == pytest.approx(5.)
+    r = WatchRun()
+    r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(50.)))
+    wheel = 0.
+
+    def ramp(n, rate, pressed=False, reason=None):
+      nonlocal wheel
+      for _ in range(n):
+        wheel += rate * 0.01
+        r.step(wheel=wheel, pressed=pressed, reason=reason)
+    ramp(30, 0.98 * stop)
+    assert (r.w.rate_excursions_stop_hands_off, r.w.rate_excursions) == (0, 0)
+    ramp(30, (stop + limit) / 2)            # over the stop line only
+    assert (r.w.rate_excursions_stop_hands_off, r.w.rate_excursions) == (1, 0)
+    ramp(20, 0.)
+    ramp(30, 1.2 * limit, pressed=True)     # a hand on the wheel: the telemetry counter only
+    assert (r.w.rate_excursions_stop_hands_off, r.w.rate_excursions, r.w.rate_excursions_hands_off) == (1, 1, 0)
+    ramp(20, 0.)
+    ramp(30, -1.2 * stop)                   # the other way, hands-off
+    ramp(20, 0.)
+    ramp(30, 2. * stop, reason=Reason.NO_REQUEST)   # not steering
+    assert r.w.rate_excursions_stop_hands_off == 2
+
+  def _ceiling_run(self, image="R-S1", kph=50.):
+    r = WatchRun(image)
+    r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(kph)), v_kph=kph)
+    r.step(page=lambda c: limit_frame(c, raised=True), v_kph=kph)
+    return r
+
+  def test_ceiling_counter_at_the_line(self):
+    # D11 H2: 0x241's step (cnt / 4) against the applied limit quantized as the EPS does, (L + 1) x 5912 >> 15
+    r = self._ceiling_run()
+    lim = angle_v6.applied_limit("R-S1", 100, True)
+    line, neg = angle_v6.ceiling_line(lim), (-(lim + 1) * angle_v6.LKAS_Q) >> 15
+    assert (lim, line, neg) == (1171, 211, -212)
+    for cnt in (4 * line, 4 * neg, 0, None):
+      r.step(cnt=cnt)
+    assert (r.w.ceiling_over_frames, r.w.ceiling_over_max) == (0, 0)
+    r.step(cnt=4 * (line + 1))
+    assert (r.w.ceiling_over_frames, r.w.ceiling_over_max) == (1, 1)
+    r.step(cnt=4 * (neg - 3))
+    assert (r.w.ceiling_over_frames, r.w.ceiling_over_max) == (2, 3)
+    r.step(cnt=4 * (line + 2))
+    assert (r.w.ceiling_over_frames, r.w.ceiling_over_max) == (3, 3)
+
+  def test_ceiling_counter_brackets_a_falling_line(self):
+    # two SPEED pages, 40 then 60 km/h: judged at the lower speed (the higher limit) until both pages read 60
+    r = self._ceiling_run(kph=40.)
+    r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(60.)), v_kph=60.)
+    hi, lo = (angle_v6.ceiling_line(angle_v6.applied_limit("R-S1", v, True)) for v in (80, 120))
+    assert hi > lo
+    r.step(cnt=4 * hi, v_kph=60.)
+    assert r.w.ceiling_over_frames == 0
+    r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(60.)), v_kph=60.)
+    r.step(cnt=4 * hi, v_kph=60.)
+    assert (r.w.ceiling_over_frames, r.w.ceiling_over_max) == (1, hi - lo)
+
+  def test_ceiling_counter_release_tail(self):
+    r = self._ceiling_run()
+    over = 4 * (angle_v6.ceiling_line(angle_v6.applied_limit("R-S1", 100, True)) + 1)
+    r.step(cnt=0)
+    for _ in range(int(angle_v6.TAIL_S / 0.01)):     # 0.9 s after the last steering frame: judged
+      r.step(cnt=over, reason=Reason.NO_REQUEST)
+    assert r.w.ceiling_over_frames == 90
+    r.step(cnt=over, reason=Reason.NO_REQUEST)       # past the tail
+    assert r.w.ceiling_over_frames == 90
+    r.step(cnt=0)
+    r.step(cnt=0, reason=Reason.NO_REQUEST)          # 0x241 read 0: the tail ends there
+    r.step(cnt=over, reason=Reason.NO_REQUEST)
+    assert r.w.ceiling_over_frames == 90
+
+  def test_ceiling_counter_s0_is_the_stock_line_and_no_image_counts_nothing(self):
+    r = self._ceiling_run("K-S0")
+    stock = angle_v6.ceiling_line(angle_v6.applied_limit("K-S0", 100, False))
+    r.step(cnt=4 * stock)
+    r.step(cnt=4 * (stock + 1))
+    assert r.w.ceiling_over_frames == 1
+    fb = _ready_fb(build=0x15)
+    w = LimitWatch()
+    w.update(fb, 50 / 3.6, 0., False, 4000.)
+    assert w.ceiling_over_frames == 0
 
   def test_a_failure_stays_inside(self, monkeypatch):
     logged = []
