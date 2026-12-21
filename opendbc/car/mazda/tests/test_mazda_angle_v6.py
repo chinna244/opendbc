@@ -33,6 +33,19 @@ D03_ROWS = {"R-S1": {**angle_v6.V6_ROWS["R-S1"], "ceil6": (1951, 1951, 1379, 964
 SPEC_CAL = {"K-S0": "K-S0", "R-S0": "R-S0", "R-S1": "R-S1-d07", "R-S2": "R-S2-d07"}
 
 
+# rom_line_fw (spec30 consts, the firmware's Q15 interpolation) pinned at speeds where it differs from the floor form, and
+# on an adversarial table (steep, rising and falling, one-wide segments, negative values, the s16 ends)
+ROM_FW_STOCK = {42: 1707, 45: 1682, 61: 1544, 94: 1018, 99: 888, 100: 862, -700: 1724, 700: 862}
+ROM_FW_R = {42: 2178, 79: 1729, 113: 1321, 166: 1061, 167: 1055, 190: 921, 199: 868, 200: 862}
+ADV_AXIS = (0, 7, 13, 50, 51, 300, 301, 599, 600)
+ADV_VALS = (2208, 1, 2207, 3, 2205, -5, 862, -2048, 2047)
+ROM_FW_ADV = {-600: 2208, -272: 2208, 0: 2208, 6: 317, 7: 1, 12: 1839, 13: 2207, 49: 63, 50: 3, 51: 2205, 275: 217, 276: 209,
+              299: 4, 300: -5, 301: 862, 303: 843, 324: 638, 390: -7, 398: -85, 496: -1042, 552: -1589, 598: -2038, 599: -2048,
+              600: 2047, 639: 2047}
+# the raw speeds where S0 (and every image unraised) sits 2 u under the stock word (spec30 consts.S0_GAP2); 0 or 1 elsewhere
+S0_GAP2 = (45, 48, 50, 53, 55, 56, 58, 61, 63, 64, 66, 69, 72, 81, 87, 88, 94)
+
+
 def _ranges(vs):
   out = []
   for v in vs:
@@ -242,11 +255,13 @@ class TestTables:
     assert angle_v6.image_of(None) is None
 
   def test_s0_and_unraised_are_the_stock_line(self):
-    # D03 section 7: S0 is stock-equal (0 or 1 u under the stock limit, the two S0 images identical); unraised, every image is
+    # D03 section 7: S0 is stock-equal (never above the firmware's stock word; 2 u under it at S0_GAP2, else 0 or 1; the
+    # two S0 images identical); unraised, every image is
     for v in range(angle_v6.SPEED_MAX_RAW + 1):
       stock = angle_v6.rom_limit(v, "K")
       for name in angle_v6.V6_ROWS:
-        assert 0 <= stock - angle_v6.applied_limit(name, v, False) <= 1, (name, v)
+        gap = stock - angle_v6.applied_limit(name, v, False)
+        assert gap == 2 if v in S0_GAP2 else 0 <= gap <= 1, (name, v, gap)
         assert angle_v6.applied_slew(name, v, False) == 909
       for name in ("K-S0", "R-S0"):
         assert angle_v6.applied_limit(name, v, True) == angle_v6.applied_limit("K-S0", v, False), (name, v)
@@ -262,6 +277,21 @@ class TestTables:
       assert [angle_v6.applied_slew(name, v, True) for v in range(angle_v6.SPEED_MAX_RAW + 1)] == [909] * 601, name
       for v in range(angle_v6.SPEED_MAX_RAW + 1):
         assert angle_v6.applied_limit(name, v, True) <= min(2208, angle_v6.rom_limit(v, angle_v6.V6_ROWS[name]["rom"]))
+
+  def test_rom_line_is_the_firmwares(self):
+    # the Q15 interpolation (init 0x36068, 0x35D14), pinned from spec30 consts.rom_line_fw: up to 1 u above the floor form
+    assert {v: angle_v6.rom_limit(v, "K") for v in ROM_FW_STOCK} == ROM_FW_STOCK
+    assert {v: angle_v6.rom_limit(v, "R") for v in ROM_FW_R} == ROM_FW_R
+    assert {v: angle_v6.rom_line(ADV_AXIS, ADV_VALS, v) for v in ROM_FW_ADV} == ROM_FW_ADV
+    floor = {rom: [v for v in range(601) if angle_v6.rom_limit(v, rom) != _rom_floor(rom, v)] for rom in "KR"}
+    assert (len(floor["K"]), len(floor["R"])) == (57, 93)
+    assert all(angle_v6.rom_limit(v, rom) - _rom_floor(rom, v) == 1 for rom in "KR" for v in floor[rom])
+
+  def test_rom_line_against_the_spec(self):
+    C = _spec_consts()
+    for v in range(-700, 701):
+      assert (angle_v6.rom_limit(v, "K"), angle_v6.rom_limit(v, "R")) == (C.rom_limit_fw(v, 0), C.rom_limit_fw(v, 1)), v
+      assert angle_v6.rom_line(ADV_AXIS, ADV_VALS, v) == C.rom_line_fw(ADV_AXIS, ADV_VALS, v), v
 
   def test_rom_r_is_d09s(self):
     # D11 H1: the 200 knot is 862 (D09 1.2), so the ROM line is 862 from 100 km/h; a raised row is min(row, ROM) everywhere
@@ -279,18 +309,21 @@ class TestTables:
     with open(D09_JSON) as f:
       d09 = json.load(f)
     assert tuple(d09["rom"]["rom_r_vals"]) == angle_v6.ROM_VALS["R"] and tuple(d09["rom"]["axis_raw"]) == angle_v6.ROM_AXIS
-    # D09 8's ranges are on D03's rows
+    # D09 8's ranges are on D03's rows in the floor form; the firmware's line starts each falling-segment range one raw
+    # speed later (R-S1 190, R-S2's third 167), never earlier
     for name, want in d09["cal_over_rom_raw_ranges"].items():
       if name in angle_v6.V6_ROWS:
-        assert _ranges(angle_v6.cal_over_rom(name, {**angle_v6.V6_ROWS, **D03_ROWS})) == want, name
+        got = _ranges(angle_v6.cal_over_rom(name, {**angle_v6.V6_ROWS, **D03_ROWS}))
+        assert [hi for _, hi in got] == [hi for _, hi in want] and all(0 <= g[0] - w[0] <= 1 for g, w in zip(got, want, strict=True))
 
   def test_cal_over_rom(self):
-    # D11 H4: where the ROM binds (STOCK_CLIP may set). On D03's rows: D09 8's ranges; on D07's rows (the stock rows to 40
-    # km/h) R-S2's low ranges are gone
+    # D11 H4: where the ROM binds (STOCK_CLIP may set), against the firmware's ROM line. On D03's rows: D09 8's ranges in
+    # the firmware form (R-S1 190..239; R-S2 41..79, 81..113, 167..239); on D07's rows (the stock rows to 40 km/h) R-S2's
+    # low ranges are gone
     rows = {**angle_v6.V6_ROWS, **D03_ROWS}
-    assert _ranges(angle_v6.cal_over_rom("R-S1", rows)) == [[189, 239]]
-    assert _ranges(angle_v6.cal_over_rom("R-S2", rows)) == [[41, 79], [81, 113], [166, 239]]
-    assert [_ranges(angle_v6.cal_over_rom(n)) for n in ("K-S0", "R-S0", "R-S1", "R-S2")] == [[], [], [[189, 239]], [[166, 239]]]
+    assert _ranges(angle_v6.cal_over_rom("R-S1", rows)) == [[190, 239]]
+    assert _ranges(angle_v6.cal_over_rom("R-S2", rows)) == [[41, 79], [81, 113], [167, 239]]
+    assert [_ranges(angle_v6.cal_over_rom(n)) for n in ("K-S0", "R-S0", "R-S1", "R-S2")] == [[], [], [[190, 239]], [[167, 239]]]
     for name in angle_v6.V6_ROWS:
       over = set(angle_v6.cal_over_rom(name))
       for v in range(angle_v6.SPEED_MAX_RAW + 1):
@@ -315,11 +348,13 @@ class TestTables:
       assert (row["rom"], row["d_max"], row["raise_mask"], row["ceil_floor"], list(row["ceil6"]), list(row["rl6"])) == \
         ("KR"[cal["rom_variant"]], cal["main"]["d_max"], c6["raise_mask"], c6["ceil_floor"], c6["ceil6"], c6["rl6"]), name
       for v in range(C.SPEED_MAX_RAW + 1):
-        assert angle_v6.applied_limit(name, v, True) == min(C.cal_row_v6(SPEC_CAL[name], v), C.rom_limit(v, cal["rom_variant"])), \
+        assert angle_v6.applied_limit(name, v, True) == min(C.cal_row_v6(SPEC_CAL[name], v), C.rom_limit_fw(v, cal["rom_variant"])), \
           (name, v)
-      # the spec's accepted ROM excess (V6_ROM_EXCEED, the firmware's exact ROM line) within one raw speed of cal_over_rom
-      spec = set(C.V6_ROM_EXCEED[SPEC_CAL[name]][0])
-      assert spec <= set(angle_v6.cal_over_rom(name)) and len(set(angle_v6.cal_over_rom(name)) - spec) <= 1, name
+      # the spec's accepted ROM excess (V6_ROM_EXCEED, on the firmware's ROM line) is exactly cal_over_rom
+      assert angle_v6.cal_over_rom(name) == list(C.V6_ROM_EXCEED[SPEC_CAL[name]][0]), name
+    for name in D03_ROWS:
+      assert angle_v6.cal_over_rom(name, {**angle_v6.V6_ROWS, **D03_ROWS}) == list(C.V6_ROM_EXCEED[name][0]), name
+    assert C.S0_GAP2 == S0_GAP2
     for tab in [angle_v6.STK6, *(r["ceil6"] for r in angle_v6.V6_ROWS.values()), *(r["rl6"] for r in angle_v6.V6_ROWS.values())]:
       assert [angle_v6.interp6(tab, v) for v in range(601)] == [C.interp6(tab, v) for v in range(601)]
     rate_row = C.gen_rate_row()
@@ -594,3 +629,15 @@ class TestNoEffect:
     other, w = self._run(monkeypatch, mode)
     assert other == on
     assert (w.enabled, w.limit_pages) == ((mode == "off"), 0)
+
+
+def _rom_floor(rom, v):
+  """The floor form (spec consts.stock_limit / rom_limit), for the comparison only."""
+  ax, vals = angle_v6.ROM_AXIS, angle_v6.ROM_VALS[rom]
+  v = max(-angle_v6.SPEED_MAX_RAW, min(angle_v6.SPEED_MAX_RAW, v))
+  if v < ax[0]:
+    return vals[0]
+  for i in range(len(ax) - 1):
+    if v < ax[i + 1]:
+      return vals[i] + (vals[i + 1] - vals[i]) * (v - ax[i]) // (ax[i + 1] - ax[i])
+  return vals[-1]

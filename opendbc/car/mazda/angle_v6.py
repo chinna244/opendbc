@@ -91,16 +91,25 @@ def interp6(tab, v: int) -> int:
   return tab[i + 1] + (((tab[i] - tab[i + 1]) * ((a1 - v) * rq)) >> 16)
 
 
-def rom_limit(v_raw: int, rom: str) -> int:
-  """The ROM's slot-path limit at v_raw (spec consts.stock_limit / rom_limit): flat outside the axis, linear between."""
+def rom_line(axis, vals, v_raw: int) -> int:
+  """A ROM limit table at v_raw exactly as the firmware computes it (spec consts.rom_line_fw): init 0x36068 stores each
+  segment's slope as (|dy| << 15) // dx, the interpolation 0x35D14 returns y0 +- ((v - x0) x slope >> 15), the sign of dy
+  choosing add or subtract. Flat below the first knot and from the last. On a falling segment this is up to 1 u above the
+  floor form y0 + dy x (v - x0) // dx."""
   v = max(-SPEED_MAX_RAW, min(SPEED_MAX_RAW, v_raw))
-  vals = ROM_VALS[rom]
-  if v < ROM_AXIS[0]:
+  if v < axis[0]:
     return vals[0]
-  for i in range(len(ROM_AXIS) - 1):
-    if v < ROM_AXIS[i + 1]:
-      return vals[i] + (vals[i + 1] - vals[i]) * (v - ROM_AXIS[i]) // (ROM_AXIS[i + 1] - ROM_AXIS[i])
+  for i in range(len(axis) - 1):
+    if v < axis[i + 1]:
+      dy, dx = vals[i + 1] - vals[i], axis[i + 1] - axis[i]
+      step = ((v - axis[i]) * ((abs(dy) << 15) // dx)) >> 15
+      return vals[i] + (step if dy >= 0 else -step)
   return vals[-1]
+
+
+def rom_limit(v_raw: int, rom: str) -> int:
+  """The ROM's slot-path limit word at v_raw, the L the cave runs under (spec consts.rom_limit_fw)."""
+  return rom_line(ROM_AXIS, ROM_VALS[rom], v_raw)
 
 
 def applied_limit(image: str, v_raw: int, raised: bool) -> int:
