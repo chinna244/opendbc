@@ -122,6 +122,10 @@ class CarControllerParams:
 
   # The angle EPS not ready this long while openpilot's frames reach it, at road speed, is steerFaultTemporary.
   ANGLE_UNAVAILABLE_ALERT_T = 1.0
+  # Until the first reference of the host process (AngleFeedback.first_latch_wait: no REF_LATCHED yet, nothing else wrong), the
+  # same count waits this long instead, once per host process (first_latch_spent): the longest logged first latch took 2.71 s
+  # (revision 3.3 H3)
+  ANGLE_FIRST_LATCH_ALERT_T = 3.0
   # a self-clearing cause (angle.SELF_CLEARING_CAUSES) may be shown silently for at most this long
   ANGLE_SELF_CLEARING_T = 5.0
   ANGLE_UNAVAILABLE_ALERT_MIN_SPEED = 12. * CV.MPH_TO_MS  # the torque path's refusal alert speed (STEER_REFUSED_ALERT_MIN_SPEED)

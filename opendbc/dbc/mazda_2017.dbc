@@ -850,10 +850,17 @@ BO_ 1715 EPS_ANGLE_STATUS: 8 XXX
  SG_ SHAPER_CLAMP m3 : 48|1@0+ (1,0) [0|1] "" XXX
  SG_ TRIM m4 : 39|16@0- (0.000244140625,0) [-8|7.999755859375] "deg" XXX
  SG_ TRIM_LEARN m4 : 48|1@0+ (1,0) [0|1] "" XXX
+ SG_ SET m4 : 52|4@0+ (1,0) [0|15] "" XXX
+ SG_ AUTH_LOST m4 : 53|1@0+ (1,0) [0|1] "" XXX
+ SG_ MOTOR_MODE m4 : 54|1@0+ (1,0) [0|1] "" XXX
+ SG_ SERVICE m4 : 55|1@0+ (1,0) [0|1] "" XXX
+ SG_ MEAS_HI m4 : 39|8@0- (1,0) [-128|127] "" XXX
+ SG_ MEAS_LO m4 : 47|8@0+ (1,0) [0|255] "" XXX
  SG_ SPD_BAD m5 : 39|1@0+ (1,0) [0|1] "" XXX
  SG_ SPD_SUBST m5 : 38|1@0+ (1,0) [0|1] "" XXX
  SG_ SPD_TARGET m5 : 35|10@0+ (0.5,0) [0|300] "kph" XXX
  SG_ SPD_USED m5 : 41|10@0+ (0.5,0) [0|300] "kph" XXX
+ SG_ AUTH_HELD m5 : 36|1@0+ (1,0) [0|1] "" XXX
  SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
 
 
@@ -896,6 +903,13 @@ CM_ SG_ 1715 MOTOR "0xFFF850DE at cave entry, native EPS sign, output units";
 CM_ SG_ 1715 SHAPER_CLAMP "layout 4: the shaper is braking into, or sits on, the clamp edge (diagnostic only)";
 CM_ SG_ 1715 TRIM "build 0x14: the learned THETA trim, 0x082 minus the EPS raw angle, sign of 0x082, at most 1 deg either way";
 CM_ SG_ 1715 TRIM_LEARN "build 0x14: the tick that built this frame was a quiet learning tick (>= 55 km/h)";
+CM_ SG_ 1715 SET "build 0x15: the stock assist set 1..10 (0: its decode inconsistent); SET 11-15 makes bytes 4-5 a measurement page (MEAS_HI, MEAS_LO; 11 LAG_A, 12 OFF, 13 CONF, 14 LAG_F, 15 PASS) and TRIM is not sent on it";
+CM_ SG_ 1715 AUTH_LOST "build 0x15: the EPS's assist authority fell (ALLOWED under 2048 or limp), latched until full authority again";
+CM_ SG_ 1715 MOTOR_MODE "build 0x15: the motor control left its normal mode, latched to power-off";
+CM_ SG_ 1715 SERVICE "build 0x15: a diagnostic session, a service routine or a CCP connection this tick";
+CM_ SG_ 1715 MEAS_HI "build 0x15, SET 11-15: high byte of the measurement (LAG_A / LAG_F: the lag sample, 1/16 deg, -128 SAS invalid; OFF, CONF and PASS: high byte of the 16-bit value, PASS unsigned: TCNT_1 counts of 0.8 us since the main tick's start)";
+CM_ SG_ 1715 MEAS_LO "build 0x15, SET 11-15: low byte of the measurement (LAG_A: 0xFFF8431B, LAG_F: FINE_BAD 0xFFF8432E; OFF, CONF and PASS: low byte of the 16-bit value)";
+CM_ SG_ 1715 AUTH_HELD "build 0x15: AUTH_LOST was raised on a call that found the EPS armed or steering (a loss while moving)";
 CM_ SG_ 1715 SPD_BAD "the EPS does not trust its speed this tick (0xFFF8A168): it gates to zero, reason 11";
 CM_ SG_ 1715 SPD_SUBST "SPD_BAD with the 100 km/h substitute in SPD_TARGET";
 CM_ SG_ 1715 SPD_TARGET "the EPS speed before its slew (0xFFF8A13A)";

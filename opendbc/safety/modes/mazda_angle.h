@@ -11,9 +11,9 @@
 #define MAZDA_WHEEL_SPEEDS  0x215U  // the angle configs' second speed source
 // The angle EPS's fast feedback, by build (the IDENT page's BUILD): revision 3.2 (MAZDA_ANGLE_BUILD) sends it on 0x219, a
 // standard ID below the radar race's holds (base 0x21A) and their backlog, which kept 0x6B2 off the bus for 40-50 ms;
-// 3.1 (MAZDA_ANGLE_BUILD_PREV) on 0x6B2. Same layout and checksum rule (the checksum covers the ID). A frame on the other
-// build's ID counts for nothing once an IDENT page names the build.
-#define MAZDA_ANGLE_FB      0x219U  // the angle EPS's feedback, build MAZDA_ANGLE_BUILD
+// 3.1 (MAZDA_ANGLE_BUILD_PREV) on 0x6B2, 3.3 (MAZDA_ANGLE_BUILD) on 0x219 as 3.2. Same layout and checksum rule (the
+// checksum covers the ID). A frame on the other build's ID counts for nothing once an IDENT page names the build.
+#define MAZDA_ANGLE_FB      0x219U  // the angle EPS's feedback, builds MAZDA_ANGLE_BUILD and MAZDA_ANGLE_BUILD_V52
 #define MAZDA_ANGLE_FB_PREV 0x6B2U  // the angle EPS's feedback, build MAZDA_ANGLE_BUILD_PREV
 #define MAZDA_ANGLE_STATUS  0x6B3U  // the angle EPS's layout, build and loop status, paged
 
@@ -59,15 +59,20 @@
 // frame already ends DRIVE; the latch keeps it out even if a later frame says otherwise.
 #define MAZDA_ANGLE_REASON_CAL_INVALID 10U
 
-// The EPS firmware DRIVE is allowed with, as the (BUILD, CAL_ID) pair from the IDENT page (car/mazda/angle.py BUILD_ID /
-// BUILDS / CAL_ID, checked by test). CAL_ID is the calibration block's CRC, so the pair pins the code and the tune; any
-// other build or block is refused. Every car runs the current firmware (owner, 2026-12-11), 0x14 (revision 3.2) with
-// cal_target_r9c; 0x13 (revision 3.1) with the same block is listed too while cars move to it (3.2 moves the fast
-// feedback frame's ID and adds the THETA trim page; same layout and calibration, and nothing here reads THETA). Every
-// earlier build (0x10 to 0x12) is refused; the v4 bridge (0x11) was removed on 2026-12-16.
-#define MAZDA_ANGLE_BUILD       0x14U
+// The EPS firmware DRIVE is allowed with, as the (BUILD, CAL_ID) pairs from the IDENT page (car/mazda/angle.py
+// FIRMWARES, checked by test). CAL_ID is the calibration block's CRC, so the pair pins the code and the tune; any other
+// build, block or pairing is refused. 0x15 (revision 3.3) with cal_target_r9g; 0x14 (revision 3.2) and 0x13 (revision 3.1)
+// with cal_target_r9c while cars move to it (3.2 moves the fast feedback frame's ID and adds the THETA trim page; 3.3 adds
+// stand-downs it reports as a stock inhibit with ARMED 0, and its calibration gains a second block that its CAL_ID covers;
+// no limit here changes, and nothing here reads THETA). Every earlier build (0x10 to 0x12) is refused; the v4 bridge
+// (0x11) was removed on 2026-12-16.
+#define MAZDA_ANGLE_BUILD       0x15U
+#define MAZDA_ANGLE_BUILD_V52   0x14U
 #define MAZDA_ANGLE_BUILD_PREV  0x13U
-#define MAZDA_ANGLE_CAL_ID      0xFA90U  // cal_target_r9c, calibration v12
+// cal_target_r9g's CAL_ID (calibration v12 and the 3.3 block, set_mask 0x7FE), with MAZDA_ANGLE_BUILD: the V5.3 freeze's
+// value, angle.py CAL_ID_R9G
+#define MAZDA_ANGLE_CAL_ID      0x6ADBU
+#define MAZDA_ANGLE_CAL_ID_R9C  0xFA90U  // cal_target_r9c, calibration v12, with MAZDA_ANGLE_BUILD_V52 and _PREV
 
 // 0x082 checksum (byte 4) over the 15-bit angle and the counter, matched on every frame of a drive
 static bool mazda_steer_checksum_valid(const CANPacket_t *msg) {
@@ -105,8 +110,9 @@ static void mazda_angle_fb_restart(uint32_t addr) {
 }
 
 static bool mazda_angle_firmware_known(uint8_t layout, uint8_t build, uint16_t cal_id) {
-  return (layout == MAZDA_ANGLE_LAYOUT) && ((build == MAZDA_ANGLE_BUILD) || (build == MAZDA_ANGLE_BUILD_PREV)) &&
-         (cal_id == MAZDA_ANGLE_CAL_ID);
+  const bool r9g = (build == MAZDA_ANGLE_BUILD) && (cal_id == MAZDA_ANGLE_CAL_ID);
+  const bool r9c = ((build == MAZDA_ANGLE_BUILD_V52) || (build == MAZDA_ANGLE_BUILD_PREV)) && (cal_id == MAZDA_ANGLE_CAL_ID_R9C);
+  return (layout == MAZDA_ANGLE_LAYOUT) && (r9g || r9c);
 }
 
 // The angle EPS's telemetry. Not an rx check: it exists only while the EPS is in angle mode on the
