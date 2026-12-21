@@ -464,6 +464,7 @@ typedef struct {
   bool mazda_angle_meas_seen;
   bool mazda_angle_speed_seen;
   bool mazda_angle_build_ok;          // a good 0x6B3 IDENT page with the BUILD this mode speaks
+  uint8_t mazda_angle_build;          // that page's BUILD, the latest (0 = none yet): page LIMIT only from V6
   bool mazda_angle_build_bad;         // a good 0x6B3 this mode does not speak: no DRIVE until the mode is set again
   uint8_t mazda_angle_tx_ctr;         // counter of the last 0x243 that reached the EPS (openpilot's or the forwarded camera's)
   bool mazda_angle_tx_ctr_seen;

@@ -75,9 +75,11 @@ FB_SLOW_ADDR = 0x6B3
 # cal_target_r9g: r9c's v12 block unchanged plus a 12-byte block in its second code region (v53_en, set_mask), whose CRC
 # continues the v12 block's, so its CAL_ID is its own (spec30 consts.cal_id_of(blob, cal53)). It adds stand-downs the EPS
 # reports as STOCK_INHIBIT (no new REASON) and names on existing pages (V53_BUILD). V6 (0x16) keeps v5.3's wire, IDs, cadence
-# and flags, and raises the EPS's torque envelope (no limit here changes). It ships as one S0 image and the cal-only images
+# and flags, adds page LIMIT on two of TRIM's sub-pages (BUILD_PAGES, for logs), and raises the EPS's torque envelope (no
+# limit here changes). It ships as one S0 image and the cal-only images
 # that raise its authority, each with its own CAL_ID: all of them are listed (CAL_IDS_V6, S0 first, with mazda_angle.h
-# MAZDA_ANGLE_CAL_IDS_V6). BUILDS is the list; BUILD_ID the newest.
+# MAZDA_ANGLE_CAL_IDS_V6), and V6_IMAGES names each, in the same order (the host's log-only limit telemetry reads its D03
+# rows by that name, angle_v6.py). BUILDS is the list; BUILD_ID the newest.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
@@ -92,9 +94,10 @@ CAL_ID_UNFROZEN = 0xDEAD
 CAL_ID_R9G = 0x6ADB
 CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
 CAL_IDS_V6 = (0x6000, 0x6111, 0x6222, 0x6333)
+V6_IMAGES = ("R-S0", "K-S0", "R-S1", "R-S2")
 CAL_ID = CAL_IDS_V6[0]    # the newest build's S0 image
 FIRMWARES = {(0x13, CAL_ID_R9C): "cal_target_r9c", (0x14, CAL_ID_R9C): "cal_target_r9c", (0x15, CAL_ID_R9G): "cal_target_r9g",
-             **{(V6_BUILD, c): f"v6_s{i}" for i, c in enumerate(CAL_IDS_V6)}}
+             **{(V6_BUILD, c): f"v6_{name}" for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)}}
 # the fast frame's ID, by build (mazda_angle.h)
 FB_FAST_ADDRS = {0x13: FB_FAST_ADDR_PREV, 0x14: FB_FAST_ADDR, 0x15: FB_FAST_ADDR, V6_BUILD: FB_FAST_ADDR}
 FB_ADDRS = (*sorted(set(FB_FAST_ADDRS.values())), FB_SLOW_ADDR)    # every ID the interface feeds AngleFeedback
@@ -113,6 +116,10 @@ class Page(IntEnum):
   # still a protocol error (PAGE_CYCLES)
   TRIM = 4
   SPEED = 5               # SPEED_BAD, SUBST, SPD_TARGET, SPD_USED (layout 3)
+  # V6 (0x16, V6-T1): set id, env_k >> 2, the envelope flags. Sent on two of the TRIM slot's eight sub-pages (3 and 5),
+  # so not in the cadence's slots (PAGE_CYCLES) but in BUILD_PAGES. A build before 0x16 never sends it: from one it is a
+  # protocol error
+  LIMIT = 6
 
 
 def next_counter(c: int) -> int:
@@ -262,8 +269,10 @@ PAGE_CYCLES = {
   V6_BUILD: _CYCLE_TRIM,
 }
 PAGE_CYCLE = PAGE_CYCLES[BUILD_ID]
-# before an IDENT page names the build (a run joined late), a page in either cadence passes; the next IDENT decides
-PAGES_ANY_BUILD = frozenset(p for cycle in PAGE_CYCLES.values() for p in cycle)
+# the pages each build sends: its cadence, and V6's LIMIT page in the TRIM slot
+BUILD_PAGES = {b: frozenset(cycle) | (frozenset((Page.LIMIT,)) if b >= V6_BUILD else frozenset()) for b, cycle in PAGE_CYCLES.items()}
+# before an IDENT page names the build (a run joined late), a page of any build passes; the next IDENT decides
+PAGES_ANY_BUILD = frozenset(p for pages in BUILD_PAGES.values() for p in pages)
 
 
 def page_period_s(page: Page, build: int = BUILD_ID) -> float:
@@ -416,6 +425,15 @@ MEAS_LAG_A, MEAS_OFF, MEAS_CONF, MEAS_LAG_F = 11, 12, 13, 14
 MEAS_PASS = 15
 PASS_TIMER_US = 0.8       # us per pass-timer count
 MEAS_SAS_INVALID = -128   # the lag sample's value when the SAS was invalid on that tick
+# V6 (0x16, V6-T1 with D05 amendment A10): page LIMIT on TRIM-id sub-pages 3 and 5 (with EN_T and EN_M; real TRIM pages then
+# come on sub-page 1 only, every 768 ms, and the flags on every TRIM-id page but these two). Byte 4 the assist set the EPS
+# decoded (set_id), byte 5 min(env_k >> 2, 255) (the envelope's taper gain: 0 off, 273 at its narrowest zone, else 16 to 512;
+# read back as byte 5 << 2), byte 6: RAISED (the raised tables apply), C6_OK (the cal6 block scrubbed clean), ZONE (the
+# envelope tapered outward output), TWIN (the slew monitor's twin refused a slot past the envelope), REL_X bits 5:4 (the
+# release tier), RATE (|motor_w| above 1.5 x rate_row + 5 deg/s on the page's own tick). ZONE and TWIN stand for the time
+# since the last LIMIT page. Logs only (angle_v6.LimitWatch): nothing on this side acts on the page.
+V6_RAISED, V6_C6_OK, V6_ZONE, V6_TWIN, V6_RATE = 0x01, 0x02, 0x04, 0x08, 0x40
+V6_REL_X_SHIFT = 4
 
 
 def get_safety_CP():
@@ -510,7 +528,9 @@ def decode_slow(dat: bytes | bytearray, build: int | None = None) -> dict:
   listed BUILD of the latest IDENT page; from V53_BUILD on, MOTOR and TRIM also carry the v5.3 flags (V53_*), and before it
   (or before any IDENT page) the result is the same as v5.2's. From V53_BUILD on, a TRIM page whose SET code is above
   TRIM_SET_MAX is a measurement page (change M: meas, and lag16 with abs_ok_b or fine_bad_raw, coarse_offset, coarse_conf or pass_timer)
-  with no trim_deg or assist_set, and the SPEED page carries auth_held (bit 20)."""
+  with no trim_deg or assist_set, and the SPEED page carries auth_held (bit 20). From V6_BUILD on, page LIMIT carries set_id,
+  env_k, the flag byte (limit_flags) and its bits (V6_*); before it, or before any IDENT page, page LIMIT decodes to the common
+  fields only, as any page this code has no payload for."""
   page = dat[1] >> 5
   d = {"layout": dat[0] >> 4, "counter": dat[0] & 0xF, "page": page,
        "tgt_clamp": bool(dat[1] & 0x10), "at_limit": (dat[0] >> 4) == LAYOUT_VERSION and bool(dat[1] & 0x8), "stock_clip": bool(dat[1] & 0x4),
@@ -556,6 +576,11 @@ def decode_slow(dat: bytes | bytearray, build: int | None = None) -> dict:
       # bit 20 (reserved 0 before): the EPS's AUTH_LOST was raised on a call that found it armed or steering (a loss while
       # moving)
       d.update(auth_held=bool(w >> 20 & 1))
+  elif page == Page.LIMIT:
+    if build is not None and build >= V6_BUILD:
+      f = dat[6]
+      d.update(set_id=dat[4], env_k=dat[5] << 2, limit_flags=f, raised=bool(f & V6_RAISED), c6_ok=bool(f & V6_C6_OK),
+               zone=bool(f & V6_ZONE), twin=bool(f & V6_TWIN), rel_x=(f >> V6_REL_X_SHIFT) & 3, rate=bool(f & V6_RATE))
   return d
 
 
@@ -637,8 +662,14 @@ class AngleFeedback:
     self.meas_lag: int | None = None
     self.abs_ok_b: int | None = None
     self.fine_bad_raw: int | None = None
-    # the latest pass timer (MEAS_PASS, TCNT_1 counts of PASS_TIMER_US), for carStateSP
+    # the latest pass timer (MEAS_PASS, TCNT_1 counts of PASS_TIMER_US) and the largest this ignition, for carStateSP
     self.pass_timer: int | None = None
+    self.pass_timer_max: int | None = None
+    # V6's LIMIT page (build 0x16): the latest and how many this ignition, for the log-only telemetry (angle_v6.LimitWatch);
+    # the last (set_id, raised, c6_ok) logged
+    self.limit: dict | None = None
+    self.limit_pages = 0
+    self.limit_logged: tuple[int, bool, bool] | None = None
     # carstate's word that the EPS should be talking: openpilot's frames reach it and the stock gate is open
     # (set_stream_expected); the telemetry timeout counts only then, from expect_since_ns at the earliest
     self.stream_expected = False
@@ -759,8 +790,8 @@ class AngleFeedback:
         self.build_bad = True
         if slow["page"] == Page.IDENT and slow["layout"] in LAYOUTS_NAMING_BUILD and self.bad_build is None:
           self.bad_build = slow["build"]   # the first one, for the alert: older or newer than this side
-      elif slow["page"] not in (PAGE_CYCLES[self.build] if self.build is not None else PAGES_ANY_BUILD):
-        # a page the build's cadence does not have (page 4 from 0x13): a protocol error, sticky
+      elif slow["page"] not in (BUILD_PAGES[self.build] if self.build is not None else PAGES_ANY_BUILD):
+        # a page the build does not send (page 4 from 0x13, page 6 before 0x16): a protocol error, sticky
         if not self.protocol_bad:
           carlog.error({"event": "mazdaAngleEpsProtocol", "page": slow["page"], "build": self.build, "firmware": self.firmware})
         self.protocol_bad = True
@@ -791,6 +822,8 @@ class AngleFeedback:
         self._v53_page(slow)
       elif slow["page"] == Page.MOTOR:
         self._v53_page(slow)
+      elif slow["page"] == Page.LIMIT:
+        self._limit_page(slow)
       elif "seeds" in slow:
         # SEEDS (page LAW). Each seed is one engage after a stop that the EPS let
         # through early (N ticks instead of stock's 750): logged
@@ -825,6 +858,8 @@ class AngleFeedback:
     for key in ("abs_ok_b", "fine_bad_raw", "pass_timer"):
       if key in slow:
         setattr(self, key, slow[key])
+    if "pass_timer" in slow:
+      self.pass_timer_max = max(slow["pass_timer"], self.pass_timer_max or 0)
     changed = False
     for key in ("coarse_offset", "coarse_conf"):
       if key in slow and slow[key] != getattr(self, key):
@@ -832,6 +867,20 @@ class AngleFeedback:
         changed = True
     if changed:
       carlog.info({"event": "mazdaAngleEpsCoarse", "offset": self.coarse_offset, "conf": self.coarse_conf, "firmware": self.firmware})
+
+  def _limit_page(self, slow: dict) -> None:
+    """V6's LIMIT page (decode_slow gives its fields from V6_BUILD only), kept for logs: the set, RAISED and C6_OK logged on
+    change, and a TWIN (the slew monitor refused a slot past the envelope, which a correct build never does) as an error."""
+    if "set_id" not in slow:
+      return
+    self.limit = slow
+    self.limit_pages += 1
+    logged = (slow["set_id"], slow["raised"], slow["c6_ok"])
+    if logged != self.limit_logged:
+      self.limit_logged = logged
+      carlog.info({"event": "mazdaAngleEpsLimit", "set": logged[0], "raised": logged[1], "c6_ok": logged[2], "firmware": self.firmware})
+    if slow["twin"]:
+      carlog.error({"event": "mazdaAngleEpsTwin", "set": slow["set_id"], "env_k": slow["env_k"], "firmware": self.firmware})
 
   def _recent_page(self, page: Page) -> dict | None:
     """The latest good page of this kind, if it is no older than V53_FLAG_AGE_S."""

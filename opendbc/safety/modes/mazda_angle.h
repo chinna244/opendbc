@@ -43,7 +43,11 @@
 // Telemetry layout 5: 0x6B3 LAYOUT on every frame, BUILD and CAL_ID on page IDENT (mazda_angle_firmware_known)
 #define MAZDA_ANGLE_LAYOUT       0x5U
 #define MAZDA_ANGLE_PAGE_IDENT   0U
-#define MAZDA_ANGLE_PAGE_LAST    5U      // SPEED; 6-7 do not exist in layout 5
+#define MAZDA_ANGLE_PAGE_LAST    5U      // SPEED; 7 does not exist in layout 5
+// V6's LIMIT page (MAZDA_ANGLE_BUILD_V6, on two of the TRIM slot's eight sub-pages): a status frame from a V6 run, or from a
+// run no IDENT page has named yet (one joined late; its IDENT decides), as the controller's cadence check (angle.py
+// BUILD_PAGES, PAGES_ANY_BUILD). From a build before V6 it is a firmware this mode does not speak. Nothing here reads it.
+#define MAZDA_ANGLE_PAGE_LIMIT   6U
 #define MAZDA_ANGLE_RATE_MAX     25      // 0.1 deg per frame: 250 deg/s at 100 Hz, on top of the vehicle model
 // Both counters: 0 on the first frame of a run, then 1..15 with next(c) = c % 15 + 1. A 0x6B2 counts
 // as fresh only as the second frame of an unbroken sequence or later; counter 0 counts as the first.
@@ -209,6 +213,8 @@ static void mazda_angle_rx_unchecked(const CANPacket_t *msg) {
       // LAYOUT on every frame, a page layout 5 has, the known (build, calibration) pair on IDENT, and a run that
       // starts on IDENT
       bool status_ok = (layout == MAZDA_ANGLE_LAYOUT) && (page <= MAZDA_ANGLE_PAGE_LAST);
+      const bool v6_run = (safety.mazda_angle_build == 0U) || (safety.mazda_angle_build == MAZDA_ANGLE_BUILD_V6);
+      status_ok = status_ok || ((layout == MAZDA_ANGLE_LAYOUT) && (page == MAZDA_ANGLE_PAGE_LIMIT) && v6_run);
       if (ident) {
         const uint16_t cal_id = (uint16_t)GET_BYTES_BE(msg, 5, 2);
         status_ok = status_ok && mazda_angle_firmware_known(layout, msg->data[4], cal_id);
@@ -219,6 +225,7 @@ static void mazda_angle_rx_unchecked(const CANPacket_t *msg) {
         safety.mazda_angle_build_bad = true;
       } else if (ident) {
         safety.mazda_angle_build_ok = true;
+        safety.mazda_angle_build = msg->data[4];
         safety.mazda_angle_fb_want = mazda_angle_fb_addr_of(msg->data[4]);
         if (safety.mazda_angle_fb_addr != safety.mazda_angle_fb_want) {
           mazda_angle_fb_restart(0U);

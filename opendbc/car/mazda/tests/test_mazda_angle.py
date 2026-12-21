@@ -480,13 +480,32 @@ class TestFeedback:
            slow(4, Page.LAW, layout=1), slow(4, layout=2), slow(4, Page.SPEED, layout=3), slow(4, layout=3), slow(4, layout=4), slow(4, layout=6),
            slow(4, layout=0),  # wrong layout (3 is revision 2.2's)
            slow(0, Page.LOOP), slow(0, Page.LAW), slow(0, Page.SPEED),  # a run that does not start on IDENT
-           slow(4, 6), slow(4, 7),  # pages layout 4 does not have
+           slow(4, 7),  # a page layout 5 does not have (6, LIMIT, is V6's: test_limit_page_only_from_v6)
            _fb_frame(angle.FB_SLOW_ADDR, [0x10, 0x01, 0x7F, 0, 0, 0, 0])]  # a layout 1 frame
     for frame in bad:
       fb = _ready_fb()
       _feed(fb, [(angle.FB_SLOW_ADDR, frame)])
       _feed(fb, [(angle.FB_SLOW_ADDR, slow(4)), (angle.FB_FAST_ADDR, fast(3))])
       assert not fb.ready and fb.permanent_fault, frame.hex()  # sticky
+
+  def test_limit_page_only_from_v6(self):
+    # V6's LIMIT page (6): a status frame from a V6 run; from a build before V6 the page is not in its cadence, a protocol
+    # error, permanent (as page 4 from 0x13)
+    for build in (0x13, 0x14, 0x15):
+      fb = _ready_fb(build=build)
+      a = angle.FB_FAST_ADDRS[build]
+      _feed(fb, [(angle.FB_SLOW_ADDR, slow(3, Page.LIMIT, payload=[5, 128, 0x03])), (a, fast(3, addr=a))])
+      _feed(fb, [(a, fast(4, addr=a))])
+      assert not fb.ready and fb.permanent_fault and fb.cause == angle.Cause.PROTOCOL, build
+      assert fb.limit is None and fb.limit_pages == 0
+    fb = _ready_fb(build=angle.V6_BUILD)
+    c = READY_CTRS[-1]
+    for i in range(36):
+      c = angle.next_counter(c)
+      page = [(angle.FB_SLOW_ADDR, slow(c, Page.LIMIT, payload=[5, 128, 0x7F]))] if i % 4 == 0 else []
+      _feed(fb, [*page, (angle.FB_FAST_ADDR, fast(c))])
+    assert fb.ready and not fb.permanent_fault and fb.limit_pages == 9
+    assert (fb.limit["set_id"], fb.limit["env_k"], fb.limit["limit_flags"]) == (5, 512, 0x7F)
 
   def test_build_only_on_ident(self):
     # byte 4 is the build on IDENT only: on the other pages it is payload and never checked
@@ -1111,7 +1130,10 @@ class TestRevision24:
     # else (r9g's CAL_ID is the V5.3 freeze's: test_mazda_angle_v53.py test_v53_cal_id_is_frozen)
     assert angle.FIRMWARES == {(0x13, 0xFA90): "cal_target_r9c", (0x14, 0xFA90): "cal_target_r9c",
                                (0x15, angle.CAL_ID_R9G): "cal_target_r9g",
-                               **{(0x16, c): f"v6_s{i}" for i, c in enumerate(angle.CAL_IDS_V6)}}
+                               **{(0x16, c): f"v6_{name}" for c, name in zip(angle.CAL_IDS_V6, angle.V6_IMAGES, strict=True)}}
+    # each V6 CAL_ID names one of the four images (D03), once, an S0 first
+    assert set(angle.V6_IMAGES) <= {"K-S0", "R-S0", "R-S1", "R-S2"} and len(set(angle.V6_IMAGES)) == len(angle.CAL_IDS_V6)
+    assert angle.V6_IMAGES[0].endswith("-S0")
     assert (angle.BUILD_ID, angle.BUILDS, angle.CAL_ID, angle.CAL_ID_R9C, angle.LAYOUT_VERSION) == \
       (0x16, (0x13, 0x14, 0x15, 0x16), angle.CAL_IDS_V6[0], 0xFA90, 5)
     assert not hasattr(angle, "BUILD_V4") and not hasattr(angle, "LAYOUT_BUILDS") and not hasattr(angle, "PLAN_LEAD_S")
@@ -1359,7 +1381,7 @@ class TestFirmwareDelay:
       _feed(fb, [(angle.FB_SLOW_ADDR, slow(c)), (angle.FB_FAST_ADDR, fast(c))])
     ev = [x for x in logs if isinstance(x, dict) and x.get("event") == "mazdaAngleEpsFirmware"]
     # one IDENT page after another with the same pair: logged once
-    assert [(x["build"], x["cal_id"], x["cal"]) for x in ev] == [(0x16, angle.CAL_IDS_V6[0], "v6_s0")]
+    assert [(x["build"], x["cal_id"], x["cal"]) for x in ev] == [(0x16, angle.CAL_IDS_V6[0], "v6_" + angle.V6_IMAGES[0])]
     assert ev[0]["steer_actuator_delay"] == pytest.approx(0.18)
 
 

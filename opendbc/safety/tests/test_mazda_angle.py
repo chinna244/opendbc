@@ -84,6 +84,10 @@ def fast_bytes(counter, ref_latched=True, fault=False, reason=1, armed=True, add
   return fb_frame(addr, [0, 0, 0, 0, 0, flags, (reason << 4) | (counter & 0xF)])
 
 
+# a LIMIT page's bytes 4-6 (V6-T1): set 5, env_k 512, RAISED, C6_OK, ZONE, TWIN, REL_X 3, RATE
+V6_LIMIT = [5, 128, 0x7F]
+
+
 def slow_bytes(counter=0, page=angle.Page.IDENT, build=angle.BUILD_ID, layout=angle.LAYOUT_VERSION, payload=None):
   """A layout 4 0x6B3; payload is bytes 4-6, by default the IDENT page's build and a CAL_ID."""
   if payload is None:
@@ -1019,8 +1023,54 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertTrue(self._gate_case(lambda: (self._arm(), self._slow(counter=1, page=angle.Page.LAW), self._fast())))
 
   def test_gate_unknown_page(self):
-    for page in (6, 7):
-      self.assertFalse(self._gate_case(lambda p=page: (self._arm(), self._slow(page=p), self._fast())), page)
+    # page 7 does not exist in layout 5, whatever the build
+    for build in angle.BUILDS:
+      a = angle.FB_FAST_ADDRS[build]
+      self.assertFalse(self._gate_case(lambda b=build, a=a: (self._slow(build=b), [self._fast(addr=a) for _ in range(3)],
+                                                             self._slow(page=7), self._fast(addr=a))), build)
+
+  def _limit_run(self, build, before_ident=False, after=True):
+    """A run of build: (a LIMIT page before its IDENT page, a run joined late), the IDENT page and three 0x6B2, then (a LIMIT
+    page, then) a LAW page and one more 0x6B2."""
+    a = angle.FB_FAST_ADDRS[build]
+    if before_ident:
+      self._fast_ctr(7, addr=a)
+      self._slow(page=angle.Page.LIMIT, payload=V6_LIMIT)
+    self._slow(build=build)
+    for _ in range(3):
+      self._fast(addr=a)
+    if after:
+      self._slow(page=angle.Page.LIMIT, payload=V6_LIMIT)
+    self._fast(addr=a)
+    self._slow(page=angle.Page.LAW)
+    self._fast(addr=a)
+
+  def test_gate_limit_page_only_from_v6(self):
+    # V6's LIMIT page (6, mazda_angle.h MAZDA_ANGLE_PAGE_LIMIT): a status frame from a run whose IDENT page named V6, and from
+    # one no IDENT page has named yet (a run joined late, its IDENT decides, as the controller's PAGES_ANY_BUILD); from a
+    # build before V6 a firmware this mode does not speak (sticky). Nothing here reads its content
+    self.assertEqual(angle.Page.LIMIT, 6)
+    for build in angle.BUILDS:
+      self.assertEqual(self._gate_case(lambda b=build: self._limit_run(b)), build == angle.V6_BUILD, build)
+      self.assertTrue(self._gate_case(lambda b=build: self._limit_run(b, before_ident=True, after=False)), build)
+      self.assertEqual(self._gate_case(lambda b=build: self._limit_run(b, before_ident=True)), build == angle.V6_BUILD, build)
+    # any payload from V6
+    for payload in ([0, 0, 0], [0xFF, 0xFF, 0xFF], [10, 68, 0x40]):
+      self.assertTrue(self._gate_case(lambda p=payload: (self._arm(), self._slow(page=angle.Page.LIMIT, payload=p), self._fast())),
+                      payload)
+    # layout 5 only, and never a run's first frame
+    for layout in (0, 4, 6, 15):
+      self.assertFalse(self._gate_case(lambda lay=layout: (self._arm(), self._slow(page=angle.Page.LIMIT, payload=V6_LIMIT, layout=lay),
+                                                           self._fast())), layout)
+    self.assertFalse(self._gate_case(lambda: (self._arm(), self._slow(page=angle.Page.LIMIT, payload=V6_LIMIT, counter=0),
+                                              [self._fast() for _ in range(3)])))
+    # the latest IDENT page decides: V6 after v5.3 allows it again, v5.3 after V6 refuses it
+
+    def switch(first, second):
+      self._limit_run(first, after=False)
+      self._limit_run(second)
+    self.assertTrue(self._gate_case(lambda: switch(0x15, angle.V6_BUILD)))
+    self.assertFalse(self._gate_case(lambda: switch(angle.V6_BUILD, 0x15)))
 
   def test_gate_trim_page_is_a_status_frame(self):
     # v5.2 (0x14) THETA trim on page 4 (TBAR's old id): a status frame like any page up to SPEED, for logs only. The panda
@@ -1031,8 +1081,8 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
                       payload)
 
   def test_gate_v53_speed_first_and_measurement_pages(self):
-    # revision 3.3 changes S and M (no code here: this mode reads no page content, only the layout, page <= 5 and "a run starts
-    # on IDENT"): a run whose first counter-1 0x6B3 is SPEED (with bit 20 AUTH_HELD set), and TRIM pages with SET 11-15 (a
+    # revision 3.3 changes S and M (no code here: this mode reads no page content, only the layout, the page number and "a run
+    # starts on IDENT"): a run whose first counter-1 0x6B3 is SPEED (with bit 20 AUTH_HELD set), and TRIM pages with SET 11-15 (a
     # measurement page, flags on or off), leave the build accepted and the gate open
     def speed_first():
       self._restart()
