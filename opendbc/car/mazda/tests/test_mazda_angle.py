@@ -38,7 +38,8 @@ ANGLE_FW = b'KSD5+3210X+C+00' + b'\x00' * 9
 V4_CAL_ID = 0x13B7  # cal_target_r9b: the block v3, v4 and v5 carry, refused with all of them
 STOCK_FW = b'KSD5-3210X-C-00' + b'\x00' * 9
 CAL_ID = angle.CAL_ID
-CAL_OF = dict(angle.FIRMWARES.keys())   # each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g)
+# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its S0 image)
+CAL_OF = {**dict(angle.FIRMWARES.keys()), angle.V6_BUILD: angle.CAL_IDS_V6[0]}
 
 
 def _load(name):
@@ -474,7 +475,7 @@ class TestFeedback:
     assert not fb.ready
 
   def test_build_and_layout(self):
-    bad = [*(slow(0, build=b) for b in (0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0B, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x16)),
+    bad = [*(slow(0, build=b) for b in (0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0B, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x17)),
            slow(4, build=0x00),  # wrong build
            slow(4, Page.LAW, layout=1), slow(4, layout=2), slow(4, Page.SPEED, layout=3), slow(4, layout=3), slow(4, layout=4), slow(4, layout=6),
            slow(4, layout=0),  # wrong layout (3 is revision 2.2's)
@@ -1105,13 +1106,14 @@ class TestRevision24:
   """Spec revision 2.4 on: reasons 12 CALL_GAP and 13 STATE_FAULT, and the one (BUILD, CAL_ID) pair DRIVE is allowed with."""
 
   def test_the_one_pair(self):
-    # every car runs the current firmware (owner, 2026-12-11; the v4 bridge removed 2026-12-16): v5.3 with cal_target_r9g,
-    # and v5.2 and v5.1 with cal_target_r9c while cars move to it (same wire), on layout 5, nothing else
-    # (r9g's CAL_ID is the V5.3 freeze's: test_mazda_angle_v53.py test_v53_cal_id_is_frozen)
+    # every car runs the current firmware (owner, 2026-12-11; the v4 bridge removed 2026-12-16): V6 with each of its images,
+    # v5.3 with cal_target_r9g, and v5.2 and v5.1 with cal_target_r9c while cars move to it (same wire), on layout 5, nothing
+    # else (r9g's CAL_ID is the V5.3 freeze's: test_mazda_angle_v53.py test_v53_cal_id_is_frozen)
     assert angle.FIRMWARES == {(0x13, 0xFA90): "cal_target_r9c", (0x14, 0xFA90): "cal_target_r9c",
-                               (0x15, angle.CAL_ID_R9G): "cal_target_r9g"}
+                               (0x15, angle.CAL_ID_R9G): "cal_target_r9g",
+                               **{(0x16, c): f"v6_s{i}" for i, c in enumerate(angle.CAL_IDS_V6)}}
     assert (angle.BUILD_ID, angle.BUILDS, angle.CAL_ID, angle.CAL_ID_R9C, angle.LAYOUT_VERSION) == \
-      (0x15, (0x13, 0x14, 0x15), angle.CAL_ID_R9G, 0xFA90, 5)
+      (0x16, (0x13, 0x14, 0x15, 0x16), angle.CAL_IDS_V6[0], 0xFA90, 5)
     assert not hasattr(angle, "BUILD_V4") and not hasattr(angle, "LAYOUT_BUILDS") and not hasattr(angle, "PLAN_LEAD_S")
 
   def test_pair_matches_the_panda(self):
@@ -1120,12 +1122,17 @@ class TestRevision24:
     with open(os.path.join(os.path.dirname(angle.__file__), "../../safety/modes/mazda_angle.h")) as f:
       src = f.read()
     assert {n: int(v, 16) for n, v in re.findall(r"#define (MAZDA_ANGLE_CAL_ID\w*)\s+0x([0-9A-F]{4})U", src)} == \
-      {"MAZDA_ANGLE_CAL_ID": angle.CAL_ID, "MAZDA_ANGLE_CAL_ID_R9C": angle.CAL_ID_R9C}
+      {"MAZDA_ANGLE_CAL_ID": angle.CAL_ID_R9G, "MAZDA_ANGLE_CAL_ID_R9C": angle.CAL_ID_R9C}
+    v6 = re.search(r"#define MAZDA_ANGLE_CAL_IDS_V6\s+\{([^}]*)\}", src).group(1)
+    assert tuple(int(v, 16) for v in re.findall(r"0x([0-9A-F]{4})U", v6)) == angle.CAL_IDS_V6
     assert {n: int(v, 16) for n, v in re.findall(r"#define (MAZDA_ANGLE_BUILD\w*)\s+0x([0-9A-F]{2})U", src)} == \
-      {"MAZDA_ANGLE_BUILD": angle.BUILD_ID, "MAZDA_ANGLE_BUILD_V52": angle.BUILDS[1], "MAZDA_ANGLE_BUILD_PREV": angle.BUILDS[0]}
-    # and its pairing: r9g with v5.3 only, r9c with v5.2 and v5.1 only
-    assert {(b, c) for (b, c) in angle.FIRMWARES} == {(angle.BUILD_ID, angle.CAL_ID), (angle.BUILDS[1], angle.CAL_ID_R9C),
+      {"MAZDA_ANGLE_BUILD_V6": angle.BUILD_ID, "MAZDA_ANGLE_BUILD": angle.V53_BUILD, "MAZDA_ANGLE_BUILD_V52": angle.BUILDS[1],
+       "MAZDA_ANGLE_BUILD_PREV": angle.BUILDS[0]}
+    # and its pairing: V6's images with V6 only, r9g with v5.3 only, r9c with v5.2 and v5.1 only
+    assert {(b, c) for (b, c) in angle.FIRMWARES} == {*((angle.BUILD_ID, c) for c in angle.CAL_IDS_V6),
+                                                     (angle.V53_BUILD, angle.CAL_ID_R9G), (angle.BUILDS[1], angle.CAL_ID_R9C),
                                                      (angle.BUILDS[0], angle.CAL_ID_R9C)}
+    assert "(build == MAZDA_ANGLE_BUILD_V6) && mazda_angle_cal_v6_known(cal_id)" in src
     assert "(build == MAZDA_ANGLE_BUILD) && (cal_id == MAZDA_ANGLE_CAL_ID)" in src
     assert "((build == MAZDA_ANGLE_BUILD_V52) || (build == MAZDA_ANGLE_BUILD_PREV)) && (cal_id == MAZDA_ANGLE_CAL_ID_R9C)" in src
 
@@ -1142,8 +1149,8 @@ class TestRevision24:
       if build == 0x11:
         assert fb.cause == angle.Cause.BUILD_OLD
 
-  @pytest.mark.parametrize("build", [0x06, 0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x16, 0xFF])
-  @pytest.mark.parametrize("cal_id", [angle.CAL_ID, angle.CAL_ID_R9C, V4_CAL_ID, 0xF272, 0x1598])
+  @pytest.mark.parametrize("build", [0x06, 0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x17, 0xFF])
+  @pytest.mark.parametrize("cal_id", [angle.CAL_ID, angle.CAL_ID_R9G, angle.CAL_ID_R9C, V4_CAL_ID, 0xF272, 0x1598])
   def test_other_builds_refuse_drive(self, build, cal_id):
     # any other build, with any calibration: refused for good, named older or newer than this side (the alert says which
     # to update), no firmware and no delay
@@ -1154,9 +1161,9 @@ class TestRevision24:
     assert fb.permanent_fault and fb.firmware is None and not fb.ready and fb.steer_actuator_delay is None
     assert fb.cause == (angle.Cause.BUILD_OLD if build < angle.BUILD_ID else angle.Cause.BUILD_NEW)
 
-  @pytest.mark.parametrize("build", [0x13, 0x14, 0x15])
+  @pytest.mark.parametrize("build", [0x13, 0x14, 0x15, 0x16])
   def test_v51_v52_and_v53_steer(self, build):
-    # v5.1 and v5.2 with cal_target_r9c, v5.3 with cal_target_r9g: ready, the same delay, the firmware named by its own build
+    # v5.1 and v5.2 with cal_target_r9c, v5.3 with cal_target_r9g, V6 with its S0 image: ready, the same delay, the firmware named by its own build
     fb = _ready_fb(build=build)
     assert fb.ready and not fb.permanent_fault and fb.firmware == (build, CAL_OF[build])
     assert fb.steer_actuator_delay == angle.STEER_ACTUATOR_DELAY
@@ -1340,7 +1347,7 @@ class TestFirmwareDelay:
     _feed(fb, [(angle.FB_SLOW_ADDR, slow(3)), (angle.FB_FAST_ADDR, fast(3, Reason.CAL_INVALID))])
     assert fb.permanent_fault and fb.steer_actuator_delay is None
     fb = AngleFeedback()
-    _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=0x16)), (angle.FB_FAST_ADDR, fast(0))])
+    _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, build=0x17)), (angle.FB_FAST_ADDR, fast(0))])
     assert fb.steer_actuator_delay is None and fb.firmware is None
 
   def test_logged_once_per_firmware(self, monkeypatch):
@@ -1352,7 +1359,7 @@ class TestFirmwareDelay:
       _feed(fb, [(angle.FB_SLOW_ADDR, slow(c)), (angle.FB_FAST_ADDR, fast(c))])
     ev = [x for x in logs if isinstance(x, dict) and x.get("event") == "mazdaAngleEpsFirmware"]
     # one IDENT page after another with the same pair: logged once
-    assert [(x["build"], x["cal_id"], x["cal"]) for x in ev] == [(0x15, angle.CAL_ID_R9G, "cal_target_r9g")]
+    assert [(x["build"], x["cal_id"], x["cal"]) for x in ev] == [(0x16, angle.CAL_IDS_V6[0], "v6_s0")]
     assert ev[0]["steer_actuator_delay"] == pytest.approx(0.18)
 
 
@@ -1550,7 +1557,7 @@ class TestFastFrameId:
 
   def test_ids(self):
     assert (angle.FB_FAST_ADDR, angle.FB_FAST_ADDR_PREV, angle.FB_SLOW_ADDR) == (0x219, 0x6B2, 0x6B3)
-    assert angle.FB_FAST_ADDRS == {0x13: 0x6B2, 0x14: 0x219, 0x15: 0x219} and set(angle.FB_FAST_ADDRS) == set(angle.BUILDS)
+    assert angle.FB_FAST_ADDRS == {0x13: 0x6B2, 0x14: 0x219, 0x15: 0x219, 0x16: 0x219} and set(angle.FB_FAST_ADDRS) == set(angle.BUILDS)
     assert angle.FB_ADDRS == (0x219, 0x6B2, 0x6B3)
     # the checksum covers the ID: a frame built for one ID never checks on the other
     for c in range(16):

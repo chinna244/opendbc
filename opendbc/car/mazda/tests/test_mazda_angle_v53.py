@@ -303,7 +303,7 @@ def test_v53_cal_id_is_frozen():
   # CAL_ID_R9G and, through test_pair_matches_the_panda, mazda_angle.h MAZDA_ANGLE_CAL_ID. Until then a V5.3 EPS is refused
   assert angle.CAL_ID_R9G != angle.CAL_ID_UNFROZEN, "V5.3 calibration not frozen: fill in angle.CAL_ID_R9G"
   assert angle.CAL_ID_R9G != 0x00C9, "0x00C9 is cal_target_r9d's (set_mask 0x130), superseded"
-  assert (angle.BUILD_ID, angle.V53_SET_MASK) == (0x15, 0x7FE)
+  assert (angle.V53_BUILD, angle.V53_SET_MASK) == (0x15, 0x7FE)
 
 
 def test_causes_have_schema_names():

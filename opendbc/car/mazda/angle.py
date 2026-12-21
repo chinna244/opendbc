@@ -74,23 +74,29 @@ FB_SLOW_ADDR = 0x6B3
 # its own ID (FB_FAST_ADDRS) and page cadence. v5.3 (0x15, revision 3.3) keeps v5.2's wire, IDs and cadence, and runs
 # cal_target_r9g: r9c's v12 block unchanged plus a 12-byte block in its second code region (v53_en, set_mask), whose CRC
 # continues the v12 block's, so its CAL_ID is its own (spec30 consts.cal_id_of(blob, cal53)). It adds stand-downs the EPS
-# reports as STOCK_INHIBIT (no new REASON) and names on existing pages (V53_BUILD). BUILDS is the list; BUILD_ID the newest.
+# reports as STOCK_INHIBIT (no new REASON) and names on existing pages (V53_BUILD). V6 (0x16) keeps v5.3's wire, IDs, cadence
+# and flags, and raises the EPS's torque envelope (no limit here changes). It ships as one S0 image and the cal-only images
+# that raise its authority, each with its own CAL_ID: all of them are listed (CAL_IDS_V6, S0 first, with mazda_angle.h
+# MAZDA_ANGLE_CAL_IDS_V6). BUILDS is the list; BUILD_ID the newest.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
 # tolerance: otherwise REASON 6 ANGLE_INVALID, not latched, tried again every tick (ENGAGE_ACCEPT_S).
-BUILD_ID = 0x15           # v5.3, revision 3.3
-BUILDS = (0x13, 0x14, BUILD_ID)  # v5.1, v5.2 and v5.3: one layout
+V6_BUILD = 0x16
+BUILD_ID = V6_BUILD
+BUILDS = (0x13, 0x14, 0x15, BUILD_ID)  # v5.1, v5.2, v5.3 and V6: one layout
 # cal_target_r9g's CAL_ID (spec30 consts.cal_id_of over the v12 block and the cal53 block: v53_en, set_mask V53_SET_MASK),
 # with mazda_angle.h MAZDA_ANGLE_CAL_ID: the V5.3 freeze's value (INTERFACE_CHANGES.md FROZEN). CAL_ID_UNFROZEN is the
 # placeholder test_v53_cal_id_is_frozen refuses. r9d's 0x00C9 (set_mask 0x130) is superseded and refused
 CAL_ID_UNFROZEN = 0xDEAD
 CAL_ID_R9G = 0x6ADB
-CAL_ID = CAL_ID_R9G       # the newest listed pair's
 CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
-FIRMWARES = {(0x13, CAL_ID_R9C): "cal_target_r9c", (0x14, CAL_ID_R9C): "cal_target_r9c", (BUILD_ID, CAL_ID): "cal_target_r9g"}
+CAL_IDS_V6 = (0x6000, 0x6111, 0x6222, 0x6333)
+CAL_ID = CAL_IDS_V6[0]    # the newest build's S0 image
+FIRMWARES = {(0x13, CAL_ID_R9C): "cal_target_r9c", (0x14, CAL_ID_R9C): "cal_target_r9c", (0x15, CAL_ID_R9G): "cal_target_r9g",
+             **{(V6_BUILD, c): f"v6_s{i}" for i, c in enumerate(CAL_IDS_V6)}}
 # the fast frame's ID, by build (mazda_angle.h)
-FB_FAST_ADDRS = {0x13: FB_FAST_ADDR_PREV, 0x14: FB_FAST_ADDR, BUILD_ID: FB_FAST_ADDR}
+FB_FAST_ADDRS = {0x13: FB_FAST_ADDR_PREV, 0x14: FB_FAST_ADDR, 0x15: FB_FAST_ADDR, V6_BUILD: FB_FAST_ADDR}
 FB_ADDRS = (*sorted(set(FB_FAST_ADDRS.values())), FB_SLOW_ADDR)    # every ID the interface feeds AngleFeedback
 LAYOUT_VERSION = 5        # telemetry layout, every 0x6B3 byte 0 [7:4] (5: byte 1 bit 3 AT_LIMIT)
 LAYOUTS_NAMING_BUILD = (4, LAYOUT_VERSION)   # IDENT pages whose BUILD names an older or newer EPS for the alert (4: v3/v4)
@@ -246,13 +252,14 @@ STEER_ACTUATOR_DELAY = 0.18
 # The 0x6B3 page cadence, by build (spec27 PAGE_SEQ; the run's counter-0 frames are IDENT, so the build is known before
 # any other page, then the cycle from its start; one 0x6B3 every FB_FRAME_S). 0x13: LOOP / MOTOR / LAW twice a cycle, SPEED
 # and IDENT once, no page 4. 0x14: TRIM takes the second LOOP slot, so LOOP, SPEED, TRIM and IDENT come every 96 ms, MOTOR
-# and LAW every 48 ms; 0x15 the same as 0x14. A page not in the build's cadence is a protocol error.
+# and LAW every 48 ms; 0x15 and 0x16 the same as 0x14. A page not in the build's cadence is a protocol error.
 FB_FRAME_S = 0.012
 _CYCLE_TRIM = (Page.LOOP, Page.MOTOR, Page.LAW, Page.TRIM, Page.MOTOR, Page.LAW, Page.SPEED, Page.IDENT)
 PAGE_CYCLES = {
   0x13: (Page.LOOP, Page.MOTOR, Page.LAW, Page.LOOP, Page.MOTOR, Page.LAW, Page.SPEED, Page.IDENT),
   0x14: _CYCLE_TRIM,
-  BUILD_ID: _CYCLE_TRIM,
+  0x15: _CYCLE_TRIM,
+  V6_BUILD: _CYCLE_TRIM,
 }
 PAGE_CYCLE = PAGE_CYCLES[BUILD_ID]
 # before an IDENT page names the build (a run joined late), a page in either cadence passes; the next IDENT decides
@@ -393,7 +400,8 @@ V53_STICKY_PAGES = 10
 # cal53 and its v53_en included, so a listed pair pins it. Owner (2026-12-20): V5.3 ships with item I off, the flags kept on
 # the wire as a log (LATCH_IMPL_SPEC 3.7). With it off the EPS stays armed through an authority loss, as V5.2 does, and the host
 # neither alerts nor waits on AUTH_LOST: logged only (mazdaAngleEpsFlags). A V5.3 pair missing here counts as item I on.
-V53_ITEM_I = {(BUILD_ID, CAL_ID): False}
+# V6's images as r9g.
+V53_ITEM_I = {(V53_BUILD, CAL_ID_R9G): False, **{(V6_BUILD, c): False for c in CAL_IDS_V6}}
 # Item I on, a loss the EPS did not see while armed or steering (SPEED page bit 20 AUTH_HELD clear: an i-stop at a standstill,
 # a loss after a driver override) waits silently this long while the stream is expected before it is a fault; a loss with
 # AUTH_HELD is one at once (revision 3.3 H4)

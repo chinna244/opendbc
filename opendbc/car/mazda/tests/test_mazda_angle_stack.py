@@ -1106,9 +1106,10 @@ class TestHandsOnWiring:
 class TestListedPairs:
   @pytest.mark.parametrize("build,cal_id", [(0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0D, 0x4DA6),
                                             (0x0E, angle.CAL_ID), (0x0F, angle.CAL_ID), (0x10, angle.CAL_ID), (0x11, angle.CAL_ID), (0x12, angle.CAL_ID),
-                                            (0x10, 0x13B7), (0x11, 0x13B7), (0x12, 0x13B7), (0x16, angle.CAL_ID), (0x16, 0x1598),
+                                            (0x10, 0x13B7), (0x11, 0x13B7), (0x12, 0x13B7), (0x17, angle.CAL_ID), (0x17, 0x1598),
                                             (angle.BUILD_ID, 0x6073), (angle.BUILD_ID, 0x1598), (angle.BUILD_ID, angle.CAL_ID ^ 1),
-                                            (angle.BUILD_ID, angle.CAL_ID_R9C), (0x14, angle.CAL_ID), (0x13, angle.CAL_ID), (angle.BUILD_ID, 0x16A2),
+                                            (angle.BUILD_ID, angle.CAL_ID_R9C), (angle.BUILD_ID, angle.CAL_ID_R9G), (0x15, angle.CAL_ID),
+                                            (0x14, angle.CAL_ID), (0x13, angle.CAL_ID), (angle.BUILD_ID, 0x16A2),
                                             (angle.BUILD_ID, 0x00C9),
                                             (0x13, 0x13B7), (0x13, angle.CAL_ID_R9C ^ 1)])
   def test_wrong_or_unknown_pair_never_drives(self, build, cal_id):

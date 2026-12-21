@@ -44,7 +44,8 @@ TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, tm.RACE, tm.RACE | tm.RETIRED_PCM_H
 DT_US = 10000  # 100 Hz
 RATE_MAX = 25  # 0.1 deg per frame, mazda_angle.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
 CAL_ID = angle.CAL_ID  # the newest listed pair's (mazda_angle.h MAZDA_ANGLE_CAL_ID)
-CAL_OF = dict(angle.FIRMWARES.keys())  # each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g)
+# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its S0 image)
+CAL_OF = {**dict(angle.FIRMWARES.keys()), angle.V6_BUILD: angle.CAL_IDS_V6[0]}
 # every pair an earlier firmware was driven on, the void 2.8 trials' and r9a's v12 block: refused now
 OLD_PAIRS = ((0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0E, 0x7228), (0x0E, 0xEF73), (0x0F, 0x6073),
              (0x10, 0x6073), (0x10, 0x1598), (0x10, 0x7228), (0x10, 0xEF73),
@@ -741,7 +742,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     # v5.3 (0x15) hands back on lost authority, a motor-control mode, a service mode or a refused assist set with ARMED 0
     # and REASON 8, as on a stock inhibit: ARMED 0 ends DRIVE here, nothing build-specific. Its flags ride on pages TRIM and
     # MOTOR byte 6, which this mode never reads: with every flag bit set and the 0x6B2 armed, the gate is the 0x6B2's
-    self.assertEqual(angle.BUILD_ID, 0x15)
+    self.assertGreaterEqual(angle.BUILD_ID, angle.V53_BUILD)
     self.assertFalse(self._gate_case(lambda: (self._arm(), self._fast(reason=m1.Reason.STOCK_INHIBIT, armed=False))))
     for page in (angle.Page.TRIM, angle.Page.MOTOR):
       self.assertTrue(self._gate_case(lambda p=page: (self._arm(), self._slow(page=p, payload=[0, 0, 0xFE]), self._fast())), page)
@@ -775,9 +776,22 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertEqual(ids, {"MAZDA_ANGLE_FB": angle.FB_FAST_ADDRS[angle.BUILD_ID], "MAZDA_ANGLE_FB_PREV": angle.FB_FAST_ADDRS[0x13]})
     self.assertEqual((angle.FB_FAST_ADDR, angle.FB_FAST_ADDR_PREV), (0x219, 0x6B2))
 
+  def test_v6_cal_ids_match_angle_py(self):
+    # V6's images: one list here and in mazda_angle.h, S0 first, no CAL_ID twice or shared with another build's
+    import re
+    with open(os.path.join(os.path.dirname(angle.__file__), "../../safety/modes/mazda_angle.h")) as f:
+      src = f.read()
+    build = int(re.search(r"#define MAZDA_ANGLE_BUILD_V6\s+0x([0-9A-F]{2})U", src).group(1), 16)
+    listed = re.search(r"#define MAZDA_ANGLE_CAL_IDS_V6\s+\{([^}]*)\}", src).group(1)
+    cal_ids = tuple(int(v, 16) for v in re.findall(r"0x([0-9A-F]{4})U", listed))
+    self.assertEqual((build, cal_ids), (angle.V6_BUILD, angle.CAL_IDS_V6))
+    self.assertEqual(len(set(cal_ids)), len(cal_ids))
+    self.assertFalse(set(cal_ids) & {angle.CAL_ID_R9G, angle.CAL_ID_R9C, angle.CAL_ID_UNFROZEN})
+    self.assertEqual(angle.FB_FAST_ADDRS[angle.V6_BUILD], 0x219)
+
   def test_gate_wrong_id_for_the_build(self):
     # a whole run on the other build's ID: never fresh, whether the IDENT page comes first or after the frames
-    for build, wrong in ((0x15, 0x6B2), (0x14, 0x6B2), (0x13, 0x219)):
+    for build, wrong in ((0x16, 0x6B2), (0x15, 0x6B2), (0x14, 0x6B2), (0x13, 0x219)):
       self.assertFalse(self._gate_case(lambda b=build, w=wrong: (self._ident(b), [self._fast(addr=w) for _ in range(5)])),
                        hex(build))
       self.assertFalse(self._gate_case(lambda b=build, w=wrong: ([self._fast(addr=w) for _ in range(5)], self._ident(b),
@@ -827,28 +841,29 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
 
   def test_gate_wrong_build_on_ident(self):
     # every earlier build (0x0A, 0x0C, 0x0D, 0x10 and 0x12 were driven; eps_flash updates them), 0x0E and 0x0F (never
-    # shipped), 0x16 and anything after
-    for build in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x16, 0x1A,
+    # shipped), 0x17 and anything after
+    for build in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x17, 0x1A,
                   0x1C, 0x1D, 0x8A, 0x8D, 0x90, 0xFF):
       self.assertFalse(self._gate_case(lambda b=build: (self._slow(build=b), [self._fast() for _ in range(3)])), build)
       # sticky: a right build after a wrong one does not clear it, nor a wrong one after a right one
       self.assertFalse(self._gate_case(lambda b=build: (self._slow(build=b), self._slow(), [self._fast() for _ in range(3)])), build)
       self.assertFalse(self._gate_case(lambda b=build: (self._arm(), self._slow(build=b), self._fast())), build)
       # with the listed calibration or an older one
-      for cal_id in (CAL_ID, angle.CAL_ID_R9C, 0xF272, 0xDAA2):
+      for cal_id in (*angle.CAL_IDS_V6, angle.CAL_ID_R9G, angle.CAL_ID_R9C, 0xF272, 0xDAA2):
         payload = [build, *cal_id.to_bytes(2, "big")]
         self.assertFalse(self._gate_case(lambda p=payload: (self._slow(payload=p), [self._fast() for _ in range(3)])),
                          (hex(build), hex(cal_id)))
 
   def test_gate_listed_pair(self):
     # the IDENT page's (BUILD, CAL_ID) must be a listed pair (angle.FIRMWARES, mazda_angle.h mazda_angle_firmware_known)
-    # r9g's CAL_ID is the V5.3 freeze's (angle.CAL_ID_R9G)
-    self.assertEqual(set(angle.FIRMWARES), {(0x13, 0xFA90), (0x14, 0xFA90), (0x15, angle.CAL_ID_R9G)})
-    self.assertEqual((angle.BUILDS, angle.CAL_ID, angle.CAL_ID_R9C), ((0x13, 0x14, 0x15), angle.CAL_ID_R9G, 0xFA90))
-    # v5.3 with cal_target_r9g and, while cars move to it, v5.2 and v5.1 with cal_target_r9c: the same layout, each build's
-    # fast frame on its own ID
-    for b in angle.BUILDS:
-      payload = [b, *CAL_OF[b].to_bytes(2, "big")]
+    # r9g's CAL_ID is the V5.3 freeze's (angle.CAL_ID_R9G); V6 lists every image's (angle.CAL_IDS_V6)
+    self.assertEqual(set(angle.FIRMWARES), {(0x13, 0xFA90), (0x14, 0xFA90), (0x15, angle.CAL_ID_R9G),
+                                            *((0x16, c) for c in angle.CAL_IDS_V6)})
+    self.assertEqual((angle.BUILDS, angle.CAL_ID, angle.CAL_ID_R9C), ((0x13, 0x14, 0x15, 0x16), angle.CAL_IDS_V6[0], 0xFA90))
+    # V6 with each of its images, v5.3 with cal_target_r9g and, while cars move to it, v5.2 and v5.1 with cal_target_r9c: the
+    # same layout, each build's fast frame on its own ID
+    for b, c in angle.FIRMWARES:
+      payload = [b, *c.to_bytes(2, "big")]
       a = angle.FB_FAST_ADDRS[b]
       self.assertTrue(self._gate_case(lambda p=payload, a=a: (self._slow(payload=p), [self._fast(addr=a) for _ in range(3)])),
                       hex(b))
@@ -871,11 +886,13 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
   def test_gate_old_and_cross_pairs(self):
     # build and calibration are one check: every pair an earlier firmware had, the listed calibration on any other build
     # and any other calibration on the listed build, sticky like a wrong build
-    pairs = (*OLD_PAIRS, *((b, c) for b in (0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x16) for c in (CAL_ID, angle.CAL_ID_R9C)),
+    v6 = angle.CAL_IDS_V6
+    pairs = (*OLD_PAIRS, *((b, c) for b in (0x0A, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x17) for c in (*v6, angle.CAL_ID_R9G, angle.CAL_ID_R9C)),
              *((b, c) for b in angle.BUILDS for _, c in OLD_PAIRS if c != CAL_OF[b]),
-             *((b, CAL_OF[b] ^ x) for b in angle.BUILDS for x in (0x0001, 0x8000, 0x0100)),
+             *((b, c ^ x) for b, c in angle.FIRMWARES for x in (0x0001, 0x8000, 0x0100) if (b, c ^ x) not in angle.FIRMWARES),
              # the listed calibrations on each other's builds, and r9c's block under the 3.3 CRC (cal53 with v53_en 0)
-             (0x15, angle.CAL_ID_R9C), (0x14, CAL_ID), (0x13, CAL_ID), (0x15, 0xFA78),
+             (0x16, angle.CAL_ID_R9G), (0x16, angle.CAL_ID_R9C), *((b, c) for b in (0x13, 0x14, 0x15) for c in v6),
+             (0x15, angle.CAL_ID_R9C), (0x14, angle.CAL_ID_R9G), (0x13, angle.CAL_ID_R9G), (0x15, 0xFA78),
              # 0xFA78: r9c under the 3.3 CRC; 0x16A2, 0x00C9: r9d with the superseded set_masks 0x120 and 0x130
              (0x15, 0x16A2), (0x15, 0x00C9))
     for build, cal_id in pairs:
