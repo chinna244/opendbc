@@ -5,6 +5,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.mazda.angle import MARKER, MODE_DRIVE, SELF_CLEARING_CAUSES, AngleFeedback, Cause, HandsOn
+from opendbc.car.mazda.angle_v6 import LimitWatch
 from opendbc.car.mazda.coast import CoastModel
 from opendbc.car.mazda.radar_session import RadarSessionManager
 from opendbc.car.mazda.values import DBC, GAS_PRESSED_HOLD, GAS_PRESSED_ON, LKAS_LIMITS, CarControllerParams, MazdaFlags, radar_race, \
@@ -175,6 +176,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # panda refused, and how long the controller has wanted DRIVE and could not send it.
     self.angle_eps = bool(CP.flags & MazdaFlags.ANGLE_EPS)
     self.angle_fb = AngleFeedback()
+    self.angle_watch = LimitWatch()   # V6's log-only checks (angle_v6.py): nothing here reads it
     self.angle_hands_on = HandsOn()
     self.angle_drive_rejected = 0
     self.angle_unavailable_frames = 0
@@ -446,6 +448,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.angle_fb.update(speed_kph=self.eps_speed * CV.MS_TO_KPH)
       self.angle_at_limit = self.angle_fb.at_limit
       self.angle_fb.offset_check(self.sas_deg)
+      self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on)
 
     if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS:
       # LKAS is enabled at 52kph going up and disabled at 45kph going down

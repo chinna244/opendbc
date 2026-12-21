@@ -151,7 +151,7 @@ class AngleEpsCar(SimCar):
       self.ctr, page, self.page_ix = angle.CTR_RESTART, angle.Page.IDENT, 0
     else:
       self.ctr = angle.next_counter(self.ctr)
-      page = angle.PAGE_CYCLES.get(self.build, PAGE_SEQ)[self.page_ix % len(PAGE_SEQ)]
+      page = self.slot_page(angle.PAGE_CYCLES.get(self.build, PAGE_SEQ)[self.page_ix % len(PAGE_SEQ)])
       self.page_ix = (self.page_ix + 1) % len(PAGE_SEQ)
     armed = self.armed and not self.fault
     theta = int(round((self.theta_sign * self.wheel + self.theta_offset) * 16)) & 0xFFFF
@@ -187,6 +187,10 @@ class AngleEpsCar(SimCar):
   def page_payload(self, page):
     """Bytes 4-6 of the pages this stand-in does not model (LOOP, MOTOR)."""
     return [0, 0, 0]
+
+  def slot_page(self, page):
+    """The page sent in a cadence slot (V6's stand-in sends LIMIT on some TRIM slots)."""
+    return page
 
   def _eps_tick(self, msgs, tick):
     if self.stock_gate:
