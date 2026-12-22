@@ -166,3 +166,60 @@ class TestStack:
     asks = bytes([0x88, 0xE7]) + bytes.fromhex(STOCK_FRAME)[2:]
     _, seen = self.drive(monkeypatch, build, stuck=224., camera=asks.hex(), again=50, src=src)
     assert set(seen) == {(False, False)}
+
+
+class TestTheCameraAfterV6sOwnEnd:
+  """V6 ends steering itself (TRACK_FAULT) and its torque falls. The driver's CANCEL brings the camera's frames to the EPS in the middle of it, which
+  cuts what is left in one step; and the car's own lane keeping may then ask for torque of its own. That torque is asked for: it is never
+  taken for an end that is not carried out. One that stays with nobody asking is still told."""
+  END, CANCEL = 300, 330                       # frames of the engaged phase: the EPS's word, and the camera's first frame 0.3 s later
+
+  def drive(self, monkeypatch, torque, asks, src=128):
+    """torque(ms since the camera came) once it is there; asks(ms): the camera's request in counts. When it is told, in ms after the camera came."""
+    told, init, sim, update = [], UnaskedTorque.update, FaultyEpsCar(angle.V6_BUILD), CarInterface.update
+
+    def keep(self, *a):
+      init(self, *a)
+      told.append(self.on)
+    monkeypatch.setattr(unasked_torque.UnaskedTorque, "update", keep)
+
+    def echo(self, can_packets):
+      ((t, frames),) = can_packets
+      forwarded = [(0x243, sim.camera, src)] if sim.camera is not None and sim.frame % 6 == 0 else []
+      return update(self, [(t, frames + forwarded)])
+    monkeypatch.setattr(CarInterface, "update", echo)
+
+    def end(s, i):
+      if i == self.END:
+        s.fault, s.reason = True, angle.Reason.TRACK_FAULT
+      s.stuck = 600. * max(0., 1. - (i - self.END) / 80) if i >= self.END else None      # 0.8 s from full torque
+
+    def camera(s, i):
+      s.stuck, raw = float(torque(i * 10)), 0x800 + asks(i * 10)
+      s.camera = bytes([0x80 | raw >> 8, raw & 0xFF]) + bytes.fromhex(STOCK_FRAME)[2:]
+    recs = run([("idle", 100, False, lambda i: 0., None), ("engaged", self.CANCEL, True, lambda i: 5., end), ("camera", 1500, False, lambda i: 0., camera)],
+               sim=sim)
+    monkeypatch.undo()
+    n = 100 + self.CANCEL
+    assert recs[100 + self.END - 1]["mode"] == angle.MODE_DRIVE and recs[n - 1]["mode"] == angle.MODE_STANDBY and not any(told[:n])
+    return next((i * 10 for i, on in enumerate(told[n:]) if on), None)
+
+  def test_the_step_to_nothing(self, monkeypatch):
+    assert self.drive(monkeypatch, lambda t: 0, lambda t: 0) is None
+
+  @pytest.mark.parametrize("src", [128, 0])
+  @pytest.mark.parametrize("sign", [1, -1])
+  @pytest.mark.parametrize("since", [0, 500, 3000])
+  def test_the_cameras_own_torque(self, monkeypatch, src, sign, since):
+    # at once, during the wait, or long after: 0x241 follows its request, for the rest of the drive
+    asks = lambda t: sign * 231 if t >= since else 0  # noqa: E731
+    assert self.drive(monkeypatch, lambda t: sign * 224 if t >= since + 60 else 0, asks, src) is None
+
+  def test_a_torque_that_outlives_the_camera_is_told(self, monkeypatch):
+    # asked for during 3 s, then not any more, and it stays: from the last request the same wait
+    ms = self.drive(monkeypatch, lambda t: 224, lambda t: 231 if t < 3000 else 0)
+    assert ms is not None and 3000 + 800 <= ms <= 3000 + 1000
+
+  def test_a_torque_the_camera_never_asked_for_is_told(self, monkeypatch):
+    ms = self.drive(monkeypatch, lambda t: 224, lambda t: 0)
+    assert ms is not None and ms <= 900                                # the wait began when openpilot let go

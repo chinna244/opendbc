@@ -18,6 +18,7 @@ UNASKED_TORQUE_S = 0.9
 # V6's own end of steering lets its torque fall more slowly: the most that is healthy at each moment after it, as ((s, counts), ...), without a
 # hand on the wheel, with one, and with CANCEL pressed in the fall. None: curve missing. Until it is here a healthy fall of over 0.9 s would be
 # told as a fault, so no V6 is released without it (test_mazda_v6_identity.py)
+# It is compared only while nobody asks: the camera's own request after a CANCEL ends it, as it ends the wait below
 V6_END_FALL: dict[str, tuple[tuple[float, float], ...]] | None = None
 UNASKED_TORQUE_FRAMES = 3          # of 0x241 in a row (12 ms each), to begin and to end
 LKAS_EFFECTIVE_MAX = 1300          # the EPS clamps to 1724 units, 1244 counts: more is an empty frame (raw 0 reads -2048), not a torque
