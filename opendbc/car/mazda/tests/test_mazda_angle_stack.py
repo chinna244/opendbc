@@ -904,7 +904,13 @@ class TestStopAndGo:
         s.state["v"] = min(s.state["v"], 5.)
     sim, recs = stop_and_go(seeded(seed_n), pull_setup=hold)
     pull = phase(recs, "pull")
-    assert any(r["v_ego"] >= 12. * 0.44704 and not r["eps_drive"] for r in pull)
+    if seed_n != 25:
+      assert any(r["v_ego"] >= 12. * 0.44704 and not r["eps_drive"] for r in pull)
+    else:
+      # revision 3.3 H1 (hold 2): with the 0.1 s seed the EPS steers again before the car reaches the alert speed (it did
+      # 3 frames after it with hold 5), so the road-speed part of the scenario no longer happens; old assertion above
+      first = next(r for r in pull[800:] if r["mode"] == angle.MODE_DRIVE)
+      assert first["v_ego"] < 12. * 0.44704 and not any(r["v_ego"] >= 12. * 0.44704 and not r["eps_drive"] for r in pull)
     assert not any(r["fault_temp"] or r["fault_perm"] for r in recs)
     assert any(r["mode"] == angle.MODE_DRIVE for r in pull[800:])
 
@@ -1100,9 +1106,11 @@ class TestHandsOnWiring:
 class TestListedPairs:
   @pytest.mark.parametrize("build,cal_id", [(0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0D, 0x4DA6),
                                             (0x0E, angle.CAL_ID), (0x0F, angle.CAL_ID), (0x10, angle.CAL_ID), (0x11, angle.CAL_ID), (0x12, angle.CAL_ID),
-                                            (0x10, 0x13B7), (0x11, 0x13B7), (0x12, 0x13B7), (0x15, angle.CAL_ID), (0x15, 0x1598),
+                                            (0x10, 0x13B7), (0x11, 0x13B7), (0x12, 0x13B7), (0x16, angle.CAL_ID), (0x16, 0x1598),
                                             (angle.BUILD_ID, 0x6073), (angle.BUILD_ID, 0x1598), (angle.BUILD_ID, angle.CAL_ID ^ 1),
-                                            (0x13, 0x13B7), (0x13, angle.CAL_ID ^ 1)])
+                                            (angle.BUILD_ID, angle.CAL_ID_R9C), (0x14, angle.CAL_ID), (0x13, angle.CAL_ID), (angle.BUILD_ID, 0x16A2),
+                                            (angle.BUILD_ID, 0x00C9),
+                                            (0x13, 0x13B7), (0x13, angle.CAL_ID_R9C ^ 1)])
   def test_wrong_or_unknown_pair_never_drives(self, build, cal_id):
     # every older firmware (no longer driven: eps_flash updates it), a newer build, a listed build with any other
     # calibration: STANDBY only, a permanent fault the driver sees (the alert names which side to update), for good
@@ -1181,7 +1189,12 @@ class ThinEpsCar(AngleEpsCar):
   def _send(self, msgs, tick, closing):
     if not self.in_run:
       self.dropping = False
+    # the wire THETA carries the gap the run-start gate judges (|THETA - 0x082|; 0x082 is the wheel here), so the host's
+    # agreement check on it (revision 3.3 H2, the accept fault clearing itself) sees what the gate sees
+    offset = self.theta_offset
+    self.theta_offset = offset + self.start_gap
     super()._send(msgs, tick, closing)
+    self.theta_offset = offset
     if self.lose_closing and (closing or self.dropping):
       # the run's closing frame pair is lost on the bus, and the rest of the run with it (stock's fade frames): the last
       # 0x6B2 seen says ARMED, then silence

@@ -20,6 +20,7 @@ LKAS_REARM_FRAMES = round(CarControllerParams.LKAS_REARM_T / DT_CTRL)
 LKAS_REARM_FAULT_FRAMES = round(CarControllerParams.LKAS_REARM_FAULT_T / DT_CTRL)
 # The angle EPS could not be put in DRIVE for this long while lateral is active: steerFaultTemporary
 ANGLE_UNAVAILABLE_ALERT_FRAMES = round(CarControllerParams.ANGLE_UNAVAILABLE_ALERT_T / DT_CTRL)
+ANGLE_FIRST_LATCH_ALERT_FRAMES = round(CarControllerParams.ANGLE_FIRST_LATCH_ALERT_T / DT_CTRL)
 ANGLE_SELF_CLEARING_FRAMES = round(CarControllerParams.ANGLE_SELF_CLEARING_T / DT_CTRL)
 ANGLE_STOCK_GATE_FRAMES = round(CarControllerParams.ANGLE_STOCK_GATE_T / DT_CTRL)
 ANGLE_STOCK_OVERRIDE_FRAMES = round(CarControllerParams.ANGLE_STOCK_OVERRIDE_T / DT_CTRL)
@@ -582,11 +583,21 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       # and the driver's sustained hand, which lets a run-start refusal wait (angle.ENGAGE_ACCEPT_S)
       self.angle_fb.hands_on = hands_on
       self.angle_fb.set_stream_expected(owned and stock_gate_open)
+      # item I's lost-authority wait (angle.AUTH_WAIT_S) counts only while the stream is expected
+      self.angle_fb.auth_tick(owned and stock_gate_open)
       # A latched EPS fault (FAULT, or REASON 15 TRACK_FAULT: the EPS ended steering itself), a refused run start or a
       # telemetry timeout. At once and at any speed; it clears when the check does.
       monitor = self.angle_fb.monitor_blocked
-      angle_fault = ((self.angle_unavailable_frames >= ANGLE_UNAVAILABLE_ALERT_FRAMES and
-                      ret.vEgoRaw >= CarControllerParams.ANGLE_UNAVAILABLE_ALERT_MIN_SPEED) or monitor)
+      # the first reference of the host process gets ANGLE_FIRST_LATCH_ALERT_T, once: a wait that runs out into the alert
+      # spends it (first_latch_spent) and later ones get ANGLE_UNAVAILABLE_ALERT_T; a wait that changes cause keeps its frames
+      # and falls back to ANGLE_UNAVAILABLE_ALERT_T
+      first_latch = self.angle_fb.first_latch_wait
+      alert = ANGLE_FIRST_LATCH_ALERT_FRAMES if first_latch else ANGLE_UNAVAILABLE_ALERT_FRAMES
+      unavailable = (self.angle_unavailable_frames >= alert and
+                     ret.vEgoRaw >= CarControllerParams.ANGLE_UNAVAILABLE_ALERT_MIN_SPEED)
+      if unavailable and first_latch:
+        self.angle_fb.first_latch_spent = True
+      angle_fault = unavailable or monitor
       ret.steerFaultTemporary |= angle_fault
       self.angle_fault_cause = self.angle_fb.cause if angle_fault else Cause.NONE
       self.angle_fault_self_clearing = (angle_fault and not other_fault and not monitor and
