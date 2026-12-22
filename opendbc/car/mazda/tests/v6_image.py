@@ -27,6 +27,7 @@ SPEED_MAX_RAW = 600
 CLAMP_AT = 0x4F1E4                                  # the main calibration's clamp_row (0x4F00C + 0x1D8), u16 x 601
 AHEAD_RAW = 4                                       # D22's ruled look-ahead, 2.0 km/h: written here again, not taken from angle.py
 INSIDE = 5                                          # and D22's distance to the row at the same speed, 0.5 deg
+RAMP = (210, 220)                                   # the row may rise only here, 105 to 110 km/h: back to V5.2's behind the end of the raise
 
 
 def _find(img: bytes, words: bytes, area) -> list[int]:
@@ -47,7 +48,7 @@ def cap_problems(img: bytes, name: str) -> list[str]:
   own = angle.V6_CLAMP.get(pair)
   if own is None:
     return ["target clamp: this side has no row for the image"]
-  if row[0] != 4700 or any(b > a for a, b in zip(row, row[1:], strict=False)):
+  if row[0] != 4700 or any(b > a and not RAMP[0] <= r < RAMP[1] for r, (a, b) in enumerate(zip(row, row[1:], strict=False))):
     return [f"target clamp: no clamp row at {CLAMP_AT:#x}"]
   out = [f"target clamp at {r / 2:g} km/h: the image has {i}, this side {o}" for r, (i, o) in enumerate(zip(row, own, strict=True)) if i != o]
   fb = angle.AngleFeedback()
@@ -59,6 +60,11 @@ def cap_problems(img: bytes, name: str) -> list[str]:
       out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, over the image's row {AHEAD_RAW / 2:g} km/h ahead, {row[min(r + AHEAD_RAW, SPEED_MAX_RAW)]}")
     if row[r] < 4700 and cap > row[r] - INSIDE + 1e-6:
       out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, closer than {INSIDE} to the image's row there, {row[r]}")
+    # between two of the row's speeds the EPS may be at either
+    if r < SPEED_MAX_RAW and (low := min(row[r], row[r + 1])) < 4700:
+      fb.speed = {"speed_used_kph": r / 2 + 0.25}
+      if (cap := fb.target_cap_deg((r + 0.5) / 7.2) * angle.DEG_TO_CAN) > low - INSIDE + 1e-6:
+        out.append(f"the cap at {r / 2 + 0.25:g} km/h is {cap:.1f}, closer than {INSIDE} to the image's row beside it, {low}")
   return out
 
 
@@ -74,6 +80,11 @@ def problems(img: bytes, name: str) -> list[str]:
   for k in ("ceil6", "rl6"):
     if len(_find(img, struct.pack(">6i", *row[k]), CAL6)) != 1:
       out.append(f"{k}: angle_v6.py's {row[k]} is not in the image's cal6 block")
+  mask, inverse = struct.unpack_from(">HH", img, CAL6[0] + 4)
+  if (mask, inverse) != (row["raise_mask"], row["raise_mask"] ^ 0xFFFF):
+    out.append(f"raise_mask: the image raises for sets {mask:#06x} ({inverse:#06x}), this side {row['raise_mask']:#06x}")
+  if (end := struct.unpack_from(">H", img, CAL6[0] + 64)[0]) != row.get("v_end"):
+    out.append(f"v_end: the image's raise ends at {end / 2:g} km/h, this side's at {row.get('v_end')} (raw)")
   # speeds and values together: the one without the other gives a wrong limit
   axis, vals = angle_v6.ROM_TABLES[row["rom"]]
   for a, t in zip(ROM_AXES, ROM_TABLES, strict=True):

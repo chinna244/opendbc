@@ -80,6 +80,30 @@ class TestFeedback:
     assert fb.law_fault and not fb.law_suspect
 
 
+class TestReason14:
+  """REASON 14 SLEW on V6: another task wrote the torque word, or the angle limit's own check refused one. Its torque is gone and stays away."""
+
+  def test_no_steering_until_the_restart(self):
+    fb = _ready_fb(build=angle.V6_BUILD)
+    _feed(fb, [(angle.FB_FAST_ADDR, fast(angle.next_counter(fb.counter), Reason.SLEW, armed=False, fault=True))])
+    assert fb.law_fault
+    for _ in range(400):                      # the EPS forgets its reason on the next STANDBY: this side does not
+      _feed(fb, [(angle.FB_FAST_ADDR, fast(angle.next_counter(fb.counter), Reason.NO_REQUEST))])
+    assert fb.law_fault and not AngleFeedback().law_fault
+
+  def test_planted_without_the_rule_it_comes_back(self, monkeypatch):
+    monkeypatch.setattr(angle, "V6_SLEW_IS_FINAL", False)
+    fb = _ready_fb(build=angle.V6_BUILD)
+    _feed(fb, [(angle.FB_FAST_ADDR, fast(angle.next_counter(fb.counter), Reason.SLEW, armed=False, fault=True))])
+    assert not fb.law_fault
+
+  @pytest.mark.parametrize("build", [b for b in angle.BUILDS if b != angle.V6_BUILD])
+  def test_the_older_builds_keep_theirs(self, build):
+    fb, addr = _ready_fb(build=build), angle.FB_FAST_ADDRS[build]
+    _feed(fb, [(addr, fast(3, Reason.SLEW, armed=False, fault=True, addr=addr))])
+    assert not fb.law_fault
+
+
 class TestWatch:
   @staticmethod
   def go(w, suspect, against_nm, frames, angle_deg=-12.):

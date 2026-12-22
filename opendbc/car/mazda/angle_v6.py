@@ -28,7 +28,7 @@ from opendbc.car import DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.lateral import get_max_angle_delta_vm
 from opendbc.car.mazda import angle
-from opendbc.car.mazda.angle_v6_rows import MON6, RAISED_ROW, ROM_TABLES, STOCK_FLOOR, STOCK_ROW
+from opendbc.car.mazda.angle_v6_rows import MON6, RAISE_END_RAW, RAISED_RATE, RAISED_ROW, ROM_TABLES, STOCK_FLOOR, STOCK_ROW
 
 # ---- the cave's rows, each with its own speeds: generated (angle_v6_rows.py), never typed here ----
 RL6_CAP = MON6[0]                           # d_limit_v6's cap on the raised limiter rate, rl_q10
@@ -42,13 +42,14 @@ SPEED_MAX_RAW = 600
 # nothing are proof fixtures ----
 # rom: the ROM table variant; d_max: the main calibration's; raise_mask: the assist sets the raised rows apply to;
 # ceil6 (u) and rl6 (rl_q10) on axis6, the row's own speeds (raw 0.5 km/h): every row names them
-# PLACEHOLDER: the car runs one raised image, which R-S1's name stands for until it is final; its row, its separate
-# fall-rate words and its CAL_ID (angle.CAL_IDS_V6) come from it. applied_slew knows one rate for rise and fall until then
+# PLACEHOLDER: the car runs one raised image, which R-S1's name stands for until it is final; its CAL_ID (angle.CAL_IDS_V6) comes from it
+# v_end: the raw speed from which the cave takes stock's row, raised or not (angle_v6_rows.RAISE_END_RAW)
 _RL6 = (RL_Q10_STOCK,) * 6
 V6_ROWS = {
   "K-S0": {"rom": "K", "d_max": 1724, "raise_mask": 0x000, "ceil_floor": STOCK_FLOOR, "axis6": STOCK_ROW[0], "ceil6": STOCK_ROW[1], "rl6": _RL6},
   "R-S0": {"rom": "R", "d_max": 1724, "raise_mask": 0x120, "ceil_floor": STOCK_FLOOR, "axis6": STOCK_ROW[0], "ceil6": STOCK_ROW[1], "rl6": _RL6},
-  "R-S1": {"rom": "R", "d_max": 2208, "raise_mask": 0x120, "ceil_floor": STOCK_FLOOR, "axis6": RAISED_ROW[0], "ceil6": RAISED_ROW[1], "rl6": _RL6},
+  "R-S1": {"rom": "R", "d_max": 2208, "raise_mask": 0x020, "ceil_floor": STOCK_FLOOR, "axis6": RAISED_ROW[0], "ceil6": RAISED_ROW[1], "rl6": RAISED_RATE,
+           "v_end": RAISE_END_RAW},
 }
 
 # ---- D02 section 5: the wheel-rate flag ----
@@ -107,11 +108,17 @@ def rom_limit(v_raw: int, rom: str) -> int:
   return rom_line(*ROM_TABLES[rom], v_raw)
 
 
+def ceiling(row: dict, v_raw: int, raised: bool) -> int:
+  """The cave's own ceiling (u) before d_max and the ROM: the raised row under its end, else stock's."""
+  if raised and v_raw < row.get("v_end", SPEED_MAX_RAW + 1):
+    return max(interp6(row["ceil6"], v_raw, row["axis6"]), row["ceil_floor"])
+  return max(interp6(STOCK_ROW[1], v_raw, STOCK_ROW[0]), STOCK_FLOOR)
+
+
 def applied_limit(image: str, v_raw: int, raised: bool) -> int:
   """V6-C1's dlim (u) for an image at v_raw: the raised rows when raised, the stock line otherwise, under d_max and the ROM."""
   row = V6_ROWS[image]
-  t = max(interp6(row["ceil6"], v_raw, row["axis6"]), row["ceil_floor"]) if raised else max(interp6(STOCK_ROW[1], v_raw, STOCK_ROW[0]), STOCK_FLOOR)
-  return min(row["d_max"], t, rom_limit(v_raw, row["rom"]))
+  return min(row["d_max"], ceiling(row, v_raw, raised), rom_limit(v_raw, row["rom"]))
 
 
 def cal_over_rom(image: str, rows: dict | None = None) -> list[int]:
@@ -119,7 +126,7 @@ def cal_over_rom(image: str, rows: dict | None = None) -> list[int]:
   its ROM limit: there the ROM binds and STOCK_CLIP may set. rows: another row set (V6_ROWS by default)."""
   row = (rows or V6_ROWS)[image]
   return [v for v in range(SPEED_MAX_RAW + 1)
-          if min(row["d_max"], max(interp6(row["ceil6"], v, row["axis6"]), row["ceil_floor"])) > rom_limit(v, row["rom"])]
+          if min(row["d_max"], ceiling(row, v, True)) > rom_limit(v, row["rom"])]
 
 
 def ceiling_line(limit_u: int) -> int:

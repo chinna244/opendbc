@@ -25,6 +25,8 @@ def image(row=None, rom=None, clamp=None, mon=None, speeds=None) -> bytearray:
   rom_axis, vals = angle_v6.ROM_TABLES[row["rom"]]
   rom = rom or vals
   b[v6_image.CAL6[0]:v6_image.CAL6[0] + 4] = v6_image.CAL6_MAGIC
+  struct.pack_into(">HH", b, v6_image.CAL6[0] + 4, row["raise_mask"], row["raise_mask"] ^ 0xFFFF)
+  struct.pack_into(">H", b, v6_image.CAL6[0] + 64, row["v_end"])
   struct.pack_into(">12i", b, v6_image.CAL6[0] + 16, *row["ceil6"], *row["rl6"])
   for at in v6_image.ROM_AXES:
     struct.pack_into(">9h", b, at, *(speeds or rom_axis))
@@ -56,6 +58,31 @@ def test_a_row_one_unit_off_is_refused(k):
     assert [p[:len(k)] for p in v6_image.problems(image(row={k: tuple(t)}), NAME)] == [k]
 
 
+@pytest.mark.parametrize("k,v", [("raise_mask", 0x120), ("raise_mask", 0), ("v_end", 211), ("v_end", 240)])
+def test_another_set_or_end_of_the_raise_is_refused(k, v):
+  assert [p[:len(k)] for p in v6_image.problems(image(row={k: v}), NAME)] == [k]
+
+
+def test_the_rows_against_the_trial_image():
+  """The numbers of this side against the newest trial image the builder has, whatever its CAL_ID (EPS_V6_CARLIKE)."""
+  path = os.environ.get("EPS_V6_CARLIKE", "")
+  if not os.path.exists(path):
+    pytest.skip("EPS_V6_CARLIKE does not name a trial image")
+  with open(path, "rb") as f:
+    img = f.read()
+  assert v6_image.problems(img, NAME) == []
+  bad = bytearray(img)
+  bad[0x1D13A] ^= 1                  # one bit of the monitor's table
+  assert v6_image.problems(bytes(bad), NAME) != []
+
+
+@pytest.mark.parametrize("raw", [150, 209, 220])
+def test_a_rise_anywhere_else_is_no_row(raw):
+  row = list(angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID])
+  row[raw + 1] = row[raw] + 1
+  assert v6_image.cap_problems(bytes(image(clamp=row)), NAME) == [f"target clamp: no clamp row at {v6_image.CLAMP_AT:#x}"]
+
+
 def test_the_rom_table_and_the_clamp():
   t = list(angle_v6.ROM_TABLES[angle_v6.V6_ROWS[NAME]["rom"]][1])
   t[4] -= 1
@@ -81,7 +108,8 @@ class TestCap:
     got = v6_image.cap_problems(b, NAME)
     assert any(f"at {raw / 2:g} km/h" in p and p.startswith("target clamp") for p in got)
     # from 35 km/h up the row is what holds the target: the cap itself is then too high as well, 2 km/h earlier or at that speed
-    assert any(p.startswith((f"the cap at {raw / 2 - 2:g} km/h", f"the cap at {raw / 2:g} km/h")) for p in got) or raw < 70
+    # (not on a flat piece: the words beside it hold the cap)
+    assert any(p.startswith((f"the cap at {raw / 2 - 2:g} km/h", f"the cap at {raw / 2:g} km/h")) for p in got) or raw < 70 or raw in (200, 599, 600)
 
   @pytest.mark.parametrize("raw", [68, 139, 200, 600])
   def test_the_images_row_one_step_lower_at_one_speed(self, raw):

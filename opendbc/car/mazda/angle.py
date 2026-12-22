@@ -381,6 +381,8 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # host never asking for more than the row 2 km/h ahead.
 # And never closer than V6_CLAMP_INSIDE_DEG to the row at its present speed: where the row is flat (98 to 101.5 km/h) or falls slowly (from
 # 119 up) 2 km/h ahead is only 0 to 0.3 deg, and the EPS's envelope, which starts at the row, would make the wheel's own swing larger.
+# From 105 to 110 km/h the row RISES, back to V5.2's (angle_v6_rows.RAISE_END_RAW): there the slower speed has the lower word, so "present
+# speed" is every word from V6_CLAMP_AHEAD_KPH under the smaller of the two speeds to the larger one: a car that brakes there has a falling row.
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
 V6_CLAMP_AHEAD_KPH = 2.
@@ -462,6 +464,9 @@ V6_REL_X_SHIFT = 4
 # V6: a TRACK_FAULT (the EPS ended steering on its own tracking check) counts as LAW_SUSPECT does, because it can come before a
 # SPEED page has carried that bit: no steering until the car is restarted. False: as on v5.3, it comes back by itself
 V6_TRACK_FAULT_IS_SUSPECT = True
+# V6: REASON 14 too. It says that the torque word was not the EPS's own on two ticks (its output check), or that the check of its angle limit
+# refused a word. The EPS forgets it on the next STANDBY, so without this openpilot would steer again a second later, on damaged memory
+V6_SLEW_IS_FINAL = True
 # below this speed (m/s) steering that is off has ended at a stop: with a suspect law it does not come back when the car moves off
 LAW_STOP_SPEED = 0.5
 
@@ -630,13 +635,14 @@ def slow_frame_ok(slow: dict) -> bool:
   return slow["counter"] != CTR_RESTART
 
 
-def v6_row_cap_deg(row: tuple[int, ...], kph: float) -> float:
+def v6_row_cap_deg(row: tuple[int, ...], kph: float, low_kph: float | None = None) -> float:
   """The largest target V6 is asked for at kph, by its clamp row (0.1 deg by 0.5 km/h): the row V6_CLAMP_AHEAD_KPH on, and at least
   V6_CLAMP_INSIDE_DEG inside the row here, on the 0.1 deg grid of the wire (rounding never takes from the distance).
-  Between two of the row's speeds "here" is the upper one: the EPS may have rounded up already. Not where the row is the steering's own end
-  (PANDA_MAX_ANGLE, a crawl)."""
-  v = max(kph, 0.) * 2
-  here, ahead = (row[min(k, CLAMP_ROW_LEN - 1)] for k in (math.ceil(v - 1e-6), int(v + 2 * V6_CLAMP_AHEAD_KPH + 1e-6)))
+  "Here" is the lowest word from V6_CLAMP_AHEAD_KPH under low_kph (kph without one) to the row's speed at or over kph: where the row falls
+  that is the last one, where it rises (105 to 110 km/h) the first. Not where the row is the steering's own end (PANDA_MAX_ANGLE, a crawl)."""
+  v, last = max(kph, 0.) * 2, CLAMP_ROW_LEN - 1
+  lo = min(int(max((kph if low_kph is None else min(low_kph, kph)) - V6_CLAMP_AHEAD_KPH, 0.) * 2 + 1e-6), last)
+  here, ahead = min(row[lo:min(math.ceil(v - 1e-6), last) + 1]), row[min(int(v + 2 * V6_CLAMP_AHEAD_KPH + 1e-6), last)]
   if here < PANDA_MAX_ANGLE:
     ahead = min(ahead, here - math.ceil(V6_CLAMP_INSIDE_DEG * DEG_TO_CAN - 1e-6))
   return ahead / DEG_TO_CAN
@@ -833,6 +839,8 @@ class AngleFeedback:
       if fast["fault"] or fast["reason"] == Reason.TRACK_FAULT:
         self.fault_ns = t
       if V6_TRACK_FAULT_IS_SUSPECT and fast["reason"] == Reason.TRACK_FAULT and self.build is not None and self.build >= V6_BUILD:
+        self.law_fault = True
+      if V6_SLEW_IS_FINAL and fast["reason"] == Reason.SLEW and self.build is not None and self.build >= V6_BUILD:
         self.law_fault = True
       if not fast["ref_latched"]:
         # no reference (yet, or the EPS dropped it on ANGLE_MISMATCH)
@@ -1200,7 +1208,8 @@ class AngleFeedback:
     clamp, row = self.eps_clamp_deg, V6_CLAMP.get(self.firmware) if self.firmware is not None else None
     if clamp is None or row is None or self.speed is None:
       return clamp
-    return min(clamp, v6_row_cap_deg(row, max(self.speed["speed_used_kph"], v_ego_raw * 3.6)))
+    used, ego = self.speed["speed_used_kph"], v_ego_raw * 3.6
+    return min(clamp, v6_row_cap_deg(row, max(used, ego), min(used, ego)))
 
   @property
   def cause(self) -> Cause:

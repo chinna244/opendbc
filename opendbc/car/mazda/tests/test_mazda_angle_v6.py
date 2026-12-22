@@ -27,9 +27,11 @@ SPEC30 = os.environ.get("EPS_SPEC30_DIR", "")
 D03_JSON = os.environ.get("EPS_D03_JSON", "")
 # D09's tables (the ROM R row, D11 H1): EPS_D09_JSON, else beside D03's
 D09_JSON = os.environ.get("EPS_D09_JSON") or (os.path.join(os.path.dirname(D03_JSON), "D09_tables.json") if D03_JSON else "")
+# the raised image's row as the older sets had it: no end of the raise, stock's rate, sets 5 and 8
+OLD_R = {**{k: x for k, x in angle_v6.V6_ROWS["R-S1"].items() if k != "v_end"}, "raise_mask": 0x120, "rl6": (angle_v6.RL_Q10_STOCK,) * 6}
 # D03's raised rows (2026-12-21), which D07 replaced for R-S1 and R-S2: cal_over_rom is checked on them against D09 8
-D03_ROWS = {"R-S1": {**angle_v6.V6_ROWS["R-S1"], "axis6": (0, 40, 80, 120, 160, 240), "ceil6": (1951, 1951, 1379, 964, 964, 862)},
-            "R-S2": {**angle_v6.V6_ROWS["R-S1"], "axis6": (0, 40, 80, 120, 160, 240), "raise_mask": 0x020, "ceil6": (2208, 2208, 1720, 1247, 1078, 862)}}
+D03_ROWS = {"R-S1": {**OLD_R, "axis6": (0, 40, 80, 120, 160, 240), "ceil6": (1951, 1951, 1379, 964, 964, 862)},
+            "R-S2": {**OLD_R, "axis6": (0, 40, 80, 120, 160, 240), "raise_mask": 0x020, "ceil6": (2208, 2208, 1720, 1247, 1078, 862)}}
 # the spec's name for each image's calibration: R-S1 and R-S2 carry D07's rows (consts V6_D07)
 SPEC_CAL = {"K-S0": "K-S0", "R-S0": "R-S0", "R-S1": "R-S1-d07", "R-S2": "R-S2-d07"}
 
@@ -263,8 +265,8 @@ D09_ROM = (STOCK_ROM[0], (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862))  
 OLD_AXIS6 = (0, 40, 80, 120, 160, 240)                 # spec30's cave: one axis from 0, stock's row typed for it
 OLD_STOCK_ROW = (OLD_AXIS6, (1724, 1724, 1379, 345, 345, 345))
 OLD_ROWS = {n: {**angle_v6.V6_ROWS[n], "axis6": OLD_AXIS6, "ceil6": OLD_STOCK_ROW[1]} for n in ("K-S0", "R-S0")} | {
-  "R-S1": {**angle_v6.V6_ROWS["R-S1"], "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 964, 964, 862)},
-  "R-S2": {**angle_v6.V6_ROWS["R-S1"], "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 1247, 1078, 862), "raise_mask": 0x020}}
+  "R-S1": {**OLD_R, "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 964, 964, 862)},
+  "R-S2": {**OLD_R, "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 1247, 1078, 862), "raise_mask": 0x020}}
 
 
 @pytest.fixture(autouse=True)
@@ -299,6 +301,22 @@ class TestRows:
     assert angle_v6.V6_ROWS["R-S1"]["axis6"] == angle_v6.STOCK_ROW[0]     # one axis in the cave's code
     with pytest.raises(TypeError):
       angle_v6.interp6(angle_v6.STOCK_ROW[1], 100)                       # values without their speeds
+
+  def test_the_raise_ends_at_105(self):
+    # from there the cave takes stock's row, raised or not; without the end in the table the host's line would be too high
+    end = angle_v6.V6_ROWS["R-S1"]["v_end"]
+    assert end == angle_v6.RAISE_END_RAW == 210
+    raised, stock = ([angle_v6.applied_limit("R-S1", v, x) for v in range(601)] for x in (True, False))
+    assert raised[end:] == stock[end:] and all(raised[v] > stock[v] for v in range(80, end - 1))
+    early = {**angle_v6.V6_ROWS["R-S1"], "v_end": 180}                  # planted: the end 15 km/h too early
+    assert angle_v6.ceiling(early, 180, True) < angle_v6.ceiling(angle_v6.V6_ROWS["R-S1"], 180, True)
+
+  def test_the_raised_rate(self):
+    # faster than stock's 909 counts/s up to 60 km/h, never slower, only while it raises
+    got = {v: angle_v6.applied_slew("R-S1", v, True) for v in range(601)}
+    assert all(got[v] == angle_v6.STOCK_SLEW_CNT for v in range(120, 601)) and min(got.values()) == angle_v6.STOCK_SLEW_CNT
+    assert (got[80], got[90]) == (1500, 1364) and 1500 <= got[40] <= 1521
+    assert all(angle_v6.applied_slew("R-S1", v, False) == angle_v6.STOCK_SLEW_CNT for v in range(601))
 
   def test_the_raised_row_is_the_sets(self):
     # at its knots, never under stock's, never over the ROM: the ROM then binds nowhere
@@ -347,7 +365,7 @@ class TestRomPair:
   def test_a_row_with_speeds_of_its_own(self, monkeypatch):
     # D24's set E3: the ceiling row on 20 40 45 60 80 120 km/h; the limit it gives is the set's own at its knots
     axis, ceil = (40, 80, 90, 120, 160, 240), (1724, 1379, 1190, 1193, 1016, 782)
-    row = {**angle_v6.V6_ROWS["R-S1"], "axis6": axis, "ceil6": ceil}
+    row = {**OLD_R, "axis6": axis, "ceil6": ceil}
     monkeypatch.setitem(angle_v6.V6_ROWS, "R-S1", row)
     monkeypatch.setitem(angle_v6.ROM_TABLES, "R", ((40, 80, 90, 100, 120, 160, 200, 220, 240), (1725, 1379, 1236, 1214, 1217, 1036, 917, 862, 862)))
     got = {v: angle_v6.applied_limit("R-S1", v, True) for v in range(601)}
