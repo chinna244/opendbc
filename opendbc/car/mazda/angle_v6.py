@@ -27,6 +27,7 @@ from opendbc.car import DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.lateral import get_max_angle_delta_vm
 from opendbc.car.mazda import angle
+from opendbc.car.mazda.angle_v6_rows import ROM_TABLES
 
 # ---- the cave's tables (spec30 consts.py, V6 section; the tests check them against it when the spec is present) ----
 AXIS6 = (0, 40, 80, 120, 160, 240)          # V6-C0: interp6's axis, raw 0.5 km/h
@@ -37,16 +38,14 @@ RL6_CAP = 12818                             # MON6[0]: d_limit_v6's cap on the r
 RL_Q10_STOCK = 5296                         # rl_q10 of stock's 909 counts/s
 STOCK_SLEW_CNT = 909
 SPEED_MAX_RAW = 600
-# the ROM's slot-path limit table (the stock code interpolates it into 0xFFF8504E, the cave's L): stock (K) and raised (R)
-ROM_AXIS = (20, 40, 60, 80, 100, 120, 160, 200, 240)
-ROM_VALS = {"K": (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862),
-            "R": (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862)}       # D09 1.2 (the 200 knot 862, D11 H1)
+# the ROM's slot-path limit table (the stock code interpolates it into 0xFFF8504E, the cave's L): stock (K) and raised (R), each its own
+# speeds with its values, from the images' bytes: angle_v6_rows.ROM_TABLES
 
 # ---- the images' rows (D03_tables.json "images", 2026-12-21; R-S1 and R-S2 D07's C1 and C2: stock rows to the 40 km/h
 # knot, rl6 909 counts/s at every knot), by the name angle.V6_IMAGES gives each listed CAL_ID; it lists only those a car
 # may run, the others are proof fixtures ----
 # rom: the ROM table variant; d_max: the main calibration's; raise_mask: the assist sets the raised rows apply to;
-# ceil6 (u) and rl6 (rl_q10) on AXIS6
+# ceil6 (u) and rl6 (rl_q10) on axis6, the row's own speeds (raw 0.5 km/h), AXIS6 where it names none
 # PLACEHOLDER: the car runs one raised image, whose row here is R-S1's until that image is final; its rows, its separate
 # fall-rate words and its CAL_ID (angle.CAL_IDS_V6) come from it. applied_slew knows one rate for rise and fall until then
 V6_ROWS = {
@@ -80,13 +79,14 @@ def image_of(firmware: tuple[int, int] | None) -> str | None:
   return dict(zip(angle.CAL_IDS_V6, angle.V6_IMAGES, strict=True)).get(firmware[1])
 
 
-def interp6(tab, v: int) -> int:
-  """V6-C0: interp_floor's expressions on the code axis AXIS6 and RECIP6."""
-  v = max(0, v)
-  if v >= AXIS6[5]:
+def interp6(tab, v: int, axis: tuple[int, ...] = AXIS6) -> int:
+  """V6-C0: interp_floor's expressions on the speeds axis and their reciprocals floor(2^16 / segment); flat below the first."""
+  v = max(axis[0], v)
+  if v >= axis[5]:
     return tab[5]
-  i = max(k for k in range(5) if AXIS6[k] <= v)
-  a0, a1, rq = AXIS6[i], AXIS6[i + 1], RECIP6[i]
+  i = max(k for k in range(5) if axis[k] <= v)
+  a0, a1 = axis[i], axis[i + 1]
+  rq = (1 << 16) // (a1 - a0)
   if v == a0:
     return tab[i]
   if tab[i + 1] >= tab[i]:
@@ -112,13 +112,13 @@ def rom_line(axis, vals, v_raw: int) -> int:
 
 def rom_limit(v_raw: int, rom: str) -> int:
   """The ROM's slot-path limit word at v_raw, the L the cave runs under (spec consts.rom_limit_fw)."""
-  return rom_line(ROM_AXIS, ROM_VALS[rom], v_raw)
+  return rom_line(*ROM_TABLES[rom], v_raw)
 
 
 def applied_limit(image: str, v_raw: int, raised: bool) -> int:
   """V6-C1's dlim (u) for an image at v_raw: the raised rows when raised, the stock line otherwise, under d_max and the ROM."""
   row = V6_ROWS[image]
-  t = max(interp6(row["ceil6"], v_raw), row["ceil_floor"]) if raised else max(interp6(STK6, v_raw), STK_FLOOR)
+  t = max(interp6(row["ceil6"], v_raw, row.get("axis6", AXIS6)), row["ceil_floor"]) if raised else max(interp6(STK6, v_raw), STK_FLOOR)
   return min(row["d_max"], t, rom_limit(v_raw, row["rom"]))
 
 
@@ -127,7 +127,7 @@ def cal_over_rom(image: str, rows: dict | None = None) -> list[int]:
   its ROM limit: there the ROM binds and STOCK_CLIP may set. rows: another row set (V6_ROWS by default)."""
   row = (rows or V6_ROWS)[image]
   return [v for v in range(SPEED_MAX_RAW + 1)
-          if min(row["d_max"], max(interp6(row["ceil6"], v), row["ceil_floor"])) > rom_limit(v, row["rom"])]
+          if min(row["d_max"], max(interp6(row["ceil6"], v, row.get("axis6", AXIS6)), row["ceil_floor"])) > rom_limit(v, row["rom"])]
 
 
 def ceiling_line(limit_u: int) -> int:
@@ -140,7 +140,7 @@ def applied_slew(image: str, v_raw: int, raised: bool) -> int:
   """The limiter's slew (0x241 counts/s, rounded) for an image at v_raw: V6-C1's raised row, capped at RL6_CAP, or stock's 909."""
   if not raised:
     return STOCK_SLEW_CNT
-  return (min(interp6(V6_ROWS[image]["rl6"], v_raw), RL6_CAP) * STOCK_SLEW_CNT + RL_Q10_STOCK // 2) // RL_Q10_STOCK
+  return (min(interp6(V6_ROWS[image]["rl6"], v_raw, V6_ROWS[image].get("axis6", AXIS6)), RL6_CAP) * STOCK_SLEW_CNT + RL_Q10_STOCK // 2) // RL_Q10_STOCK
 
 
 _RATE_ROW: list[float] | None = None
@@ -286,5 +286,7 @@ class LimitWatch:
       self.ceiling_over_max = max(self.ceiling_over_max, over)
 
 
-assert all(len(r["ceil6"]) == len(r["rl6"]) == len(AXIS6) for r in V6_ROWS.values())
+assert all(len(r["ceil6"]) == len(r["rl6"]) == len(r.get("axis6", AXIS6)) == len(AXIS6) for r in V6_ROWS.values())
+assert all(b > a for r in V6_ROWS.values() for a, b in zip(r.get("axis6", AXIS6), r.get("axis6", AXIS6)[1:], strict=False))
+assert all(len(a) == len(v) == 9 for a, v in ROM_TABLES.values())
 assert RECIP6 == tuple((1 << 16) // (b - a) for a, b in zip(AXIS6, AXIS6[1:], strict=False))

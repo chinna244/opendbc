@@ -975,8 +975,155 @@ class TestTargetClamp22:
       mode, target = r.s.update(True, 400., 0., 1., r.fb, False)
       if i > angle.STANDBY_HOLD_FRAMES:
         assert mode == angle.MODE_DRIVE
-    assert abs(target) <= r.fb.eps_clamp_deg * angle.DEG_TO_CAN + 0.5
-    assert abs(target) >= r.fb.eps_clamp_deg * angle.DEG_TO_CAN - 1   # it reached it
+    cap = r.fb.target_cap_deg(1.) * angle.DEG_TO_CAN
+    assert abs(target) <= min(cap, r.fb.eps_clamp_deg * angle.DEG_TO_CAN) + 0.5
+    assert abs(target) >= cap - 1           # it reached it
+
+  # ---- V6's own row (D22)
+
+  def _speeding_up(self, build=angle.BUILD_ID, sign=1, accel=3., v0=30., v1=135., low=0.):
+    """The plan far past every limit while the car speeds up: (0x6B3 with TGT_CLAMP, DRIVE lost, [(km/h, target)]). The EPS
+    sets TGT_CLAMP while its last target is past its row at the speed it reads right then; the sender learns that speed from a
+    SPEED page every 80 ms or so. low: how much vEgoRaw reads under the true speed, km/h."""
+    pair = next(p for p in angle.FIRMWARES if p[0] == build)
+    r = Run(build=build)
+    row = angle.V6_CLAMP.get(pair) or [round(angle.eps_clamp_vm(max(k - 4, 0) / 7.2) * 10 + 2) for k in range(601)]
+    kph, target, clamped, lost, out, wheel = v0, 0, 0, 0, [], 0.
+    for i in range(int((v1 - v0) / 3.6 / accel * 100) + 400):
+      if i > 400:
+        kph += accel * 3.6 * 0.01
+      used, drive = int(kph * 2) / 2, r.s.drive
+      over = drive and abs(target) > row[int(kph * 2)]
+      clamped += over
+      c, speed = r.ctr, i % 8 == 0
+      _feed(r.fb, [(angle.FB_SLOW_ADDR, slow(c, Page.SPEED if speed else Page.MOTOR, build=build, tgt_clamp=over,
+                                             payload=speed_payload(used) if speed else motor_payload())),
+                   (angle.FB_FAST_ADDRS[build], fast(c, Reason.STEERING if drive else Reason.NO_REQUEST))], speed=used)
+      r.ctr = angle.next_counter(c)
+      mode, target = r.s.update(True, sign * 200., wheel, (kph - low) / 3.6, r.fb, False)
+      lost += drive and mode != angle.MODE_DRIVE
+      wheel = target / angle.DEG_TO_CAN
+      out.append((kph, target))
+    return clamped, lost, out
+
+  @pytest.mark.parametrize("accel,low", [(3., 0.), (3., 1.), (3., 2.), (3., 3.), (4., 1.), (4.5, 1.)])     # from 5 m/s^2 the target cannot
+  # fall as fast as any limit does under 40 km/h (its own rate limit, V5.3 alike)
+  def test_v6_with_a_wheel_speed_that_reads_low(self, accel, low):
+    assert self._speeding_up(accel=accel, low=low)[:2] == (0, 0)
+
+  @pytest.mark.parametrize("sign", [1, -1])
+  def test_v6_never_asks_past_its_row_while_speeding_up(self, sign):
+    clamped, lost, out = self._speeding_up(sign=sign)
+    assert (clamped, lost) == (0, 0)
+    row, s = angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID], AngleSender()
+    for kph, target in out[600:]:           # and it asks for nearly all it may: the row 3 km/h on, or its own limit
+      assert abs(target) >= min(row[min(600, int(kph * 2) + 6)], s.max_angle(kph / 3.6) * 10) - 2, (kph, target)
+
+  @pytest.mark.parametrize("accel,low", [(-3., 0.), (-6., 0.), (-9., 0.), (-3., 3.)])
+  def test_v6_slowing_down(self, accel, low):
+    assert self._speeding_up(accel=accel, low=low, v0=135., v1=2.)[:2] == (0, 0)
+
+  def test_the_look_ahead_is_part_of_a_safety_result(self):
+    """D22: the loss-of-torque line at 72.5 to 82.5 km/h holds because no target is over the row 2 km/h ahead of the EPS's own speed. Fails
+    with a smaller look-ahead, and with a cap read at the car's own speed."""
+    assert angle.V6_CLAMP_AHEAD_KPH >= 2.
+    fb = AngleFeedback()
+    fb.firmware = (angle.V6_BUILD, angle.CAL_ID)
+    row = angle.V6_CLAMP[fb.firmware]
+    for raw in range(139, 180):
+      fb.speed = {"speed_used_kph": raw / 2}
+      assert fb.target_cap_deg(raw / 7.2) * angle.DEG_TO_CAN <= row[raw + 4] + 1e-6 < row[raw], raw
+
+  def test_the_cap_is_under_the_row_at_every_speed(self):
+    """0 to 300 km/h, for every EPS speed up to 2 km/h over what the host knows, whichever of its two speeds that is from."""
+    fb = AngleFeedback()
+    fb.firmware = (angle.V6_BUILD, angle.CAL_ID)
+    row = angle.V6_CLAMP[fb.firmware]
+    for raw in range(601):
+      for eps, ego in ((raw, raw), (raw, max(raw - 12, 0)), (max(raw - 12, 0), raw)):
+        fb.speed = {"speed_used_kph": eps / 2}
+        cap = fb.target_cap_deg(ego / 7.2) * angle.DEG_TO_CAN
+        assert all(cap <= row[min(600, raw + k)] + 1e-6 for k in range(5)), (raw, eps, ego)
+
+  def test_the_cap_before_d22_would_drop_v6(self, monkeypatch):
+    monkeypatch.setattr(AngleFeedback, "target_cap_deg", lambda self, v: self.eps_clamp_deg)
+    clamped, lost, _ = self._speeding_up()
+    assert clamped >= 3 and lost >= 1       # three in a row end DRIVE, and it does not come back while the wheel is past the cap
+
+  def test_a_row_one_step_too_high_is_found(self, monkeypatch):
+    right, cap = angle.V6_CLAMP, AngleFeedback.target_cap_deg
+    wrong = {k: tuple(x + 1 for x in v) for k, v in right.items()}
+
+    def with_the_wrong_row(self, v):
+      monkeypatch.setattr(angle, "V6_CLAMP", wrong)
+      monkeypatch.setattr(angle, "V6_CLAMP_AHEAD_KPH", 0.)
+      got = cap(self, v)
+      monkeypatch.setattr(angle, "V6_CLAMP", right)
+      return got
+    monkeypatch.setattr(AngleFeedback, "target_cap_deg", with_the_wrong_row)
+    assert self._speeding_up()[0] >= 3
+
+  def test_the_v6_row_is_the_rulings(self):
+    row = angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID]
+    assert len(row) == 601 and all(b <= a for a, b in zip(row, row[1:], strict=False)) and max(row) <= angle.PANDA_MAX_ANGLE
+    path = os.environ.get("V6_CLAMP_JSON", "")
+    if not os.path.exists(path):
+      pytest.skip("the ruling's row is not beside this repo")
+    with open(path) as f:
+      d = json.load(f)
+    assert list(row) == d["new"] and all(n <= o for n, o in zip(d["new"], d["old"], strict=True))
+
+  @pytest.mark.parametrize("pair", [p for p in angle.FIRMWARES if p[0] != angle.V6_BUILD])
+  def test_the_other_builds_keep_their_cap(self, pair):
+    fb = AngleFeedback()
+    fb.firmware = pair
+    for raw in range(0, 601, 7):
+      fb.speed = {"speed_used_kph": raw * 0.5}
+      for v in (0., raw / 7.2, 60.):
+        assert fb.target_cap_deg(v) == fb.eps_clamp_deg
+    fb.speed = None
+    assert fb.target_cap_deg(20.) is None
+
+  def test_v6_reads_its_row_ahead_of_the_faster_speed(self):
+    fb, row = AngleFeedback(), angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID]
+    fb.firmware = (angle.V6_BUILD, angle.CAL_ID)
+    for used, ego, raw in ((100., 100., 204), (100., 90., 204), (90., 100., 204), (100., 100.2, 204), (100., 100.6, 205), (300., 300., 600), (299.9, 0., 600)):
+      fb.speed = {"speed_used_kph": used}
+      assert fb.target_cap_deg(ego / 3.6) == pytest.approx(min(row[raw] / 10, fb.eps_clamp_deg)), (used, ego)
+    for raw in range(601):                  # never above the other builds' cap
+      fb.speed = {"speed_used_kph": raw * 0.5}
+      assert fb.target_cap_deg(0.) <= fb.eps_clamp_deg
+
+  @pytest.mark.parametrize("known", [{}, {(angle.V6_BUILD, 0x1234): (4700,) * 601}])
+  def test_a_v6_image_without_its_row_does_not_steer(self, monkeypatch, known):
+    """No older and no default row in its place: a clamp row this side does not know means no angle steering at all."""
+    monkeypatch.setattr(angle, "V6_CLAMP", known)
+    r = Run()
+    assert r.fb.cal_bad and r.fb.cause == angle.Cause.CAL_UNKNOWN
+    assert all(r.step()[0] == angle.MODE_STANDBY for _ in range(60))
+    r = Run(build=angle.V53_BUILD)
+    assert not r.fb.cal_bad and [r.step()[0] for _ in range(angle.STANDBY_HOLD_FRAMES + 1)][-1] == angle.MODE_DRIVE
+
+  def test_a_v6_image_with_an_unknown_number_does_not_steer(self):
+    """Another clamp row comes with another CAL_ID (the builder's rule): one that is not listed never steers, whatever rows are here."""
+    unknown = 0x7ABC
+    assert unknown not in angle.CAL_IDS_V6 and angle.V6_CLAMP
+    r = Run()
+    ident = lambda c: slow(c, payload=[angle.V6_BUILD, *unknown.to_bytes(2, "big")])  # noqa: E731
+    r = Run()
+    for _ in range(3):
+      _feed(r.fb, [(angle.FB_SLOW_ADDR, ident(r.ctr)), (angle.FB_FAST_ADDR, fast(r.ctr))], speed=72.)
+      r.ctr = angle.next_counter(r.ctr)
+    assert r.fb.cause == angle.Cause.CAL_UNKNOWN and all(r.step()[0] == angle.MODE_STANDBY for _ in range(60))
+
+  @pytest.mark.parametrize("build", [angle.V53_BUILD, 0x14])
+  def test_v5s_cap_is_todays(self, build):
+    r = Run(build=build)
+    assert [r.step()[0] for _ in range(angle.STANDBY_HOLD_FRAMES + 1)][-1] == angle.MODE_DRIVE
+    for raw in range(601):
+      r.fb.speed = {"speed_used_kph": raw / 2}
+      assert r.fb.target_cap_deg(raw / 7.2) == r.fb.eps_clamp_deg == min(angle.eps_clamp_vm(max(raw / 2 - angle.SPEED_MARGIN_KPH, 0.) / 3.6),
+                                                                         angle.PANDA_MAX_ANGLE / angle.DEG_TO_CAN)
 
   def test_tgt_clamp_drops_and_holds_off(self):
     r = TestSender()._engaged()
@@ -1035,10 +1182,11 @@ class TestCeilingStep:
     r = self._engaged_at(v0)
     for _ in range(600):
       _, last = r.step(v=v0, desired=-400., wheel=-200., reason=Reason.STEERING)
-    assert last == round(-r.s.max_angle(v0) * angle.DEG_TO_CAN)
+    limit = lambda v: round(-min(r.s.max_angle(v), r.fb.target_cap_deg(v)) * angle.DEG_TO_CAN)  # noqa: E731  (the smaller of the two)
+    assert last == limit(v0) and last >= round(-r.s.max_angle(v0) * angle.DEG_TO_CAN)
     targets = [r.step(v=v1, desired=-400., wheel=-200., reason=Reason.STEERING)[1] for _ in range(100)]
     assert all(abs(b - a) <= 25 for a, b in zip([last, *targets], targets, strict=False))
-    assert targets[-1] == round(-r.s.max_angle(v1) * angle.DEG_TO_CAN)
+    assert targets[-1] == limit(v1)
     # (the change is more than one step's worth: the case the panda refused)
     assert abs(r.s.max_angle(v1) - r.s.max_angle(v0)) > 2.5
 

@@ -39,6 +39,7 @@ import numpy as np
 from opendbc.car import DT_CTRL, structs
 from opendbc.car.carlog import carlog
 from opendbc.car.lateral import AngleSteeringLimitsVM, apply_steer_angle_limits_vm, get_max_angle_delta_vm, get_max_angle_vm
+from opendbc.car.mazda.angle_v6_rows import CLAMP_ROWS
 from opendbc.car.vehicle_model import VehicleModel
 
 # ---- 0x243, M1 frame (protocol_m1.md section 2) ----
@@ -97,6 +98,9 @@ CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
 CAL_IDS_V6 = (0x6222,)
 V6_IMAGES = ("R-S1",)
 CAL_ID = CAL_IDS_V6[0]    # the newest build's first image
+CLAMP_ROW_LEN = 601       # raw 0.5 km/h, 0 to 300 km/h
+V6_CLAMP = {(V6_BUILD, c): CLAMP_ROWS[name] for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)
+            if len(CLAMP_ROWS.get(name, ())) == CLAMP_ROW_LEN}
 FIRMWARES = {(0x13, CAL_ID_R9C): "cal_target_r9c", (0x14, CAL_ID_R9C): "cal_target_r9c", (0x15, CAL_ID_R9G): "cal_target_r9g",
              **{(V6_BUILD, c): f"v6_{name}" for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)}}
 # the fast frame's ID, by build (mazda_angle.h)
@@ -361,8 +365,14 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # that row without the + 0.2 and the panda's + 1 count, so it never pushes past the clamp; TGT_CLAMP set on
 # TGT_CLAMP_FRAMES 0x6B3 in a row anyway (this side's copy of the row is wrong, or the speed moved) drops to
 # STANDBY, and DRIVE waits TGT_CLAMP_HOLD_S before it comes back.
+# A V6 image has its own, lower row (angle_v6_rows.py, D22), exact to the 0.1 deg: it is read V6_CLAMP_AHEAD_KPH above the
+# larger of SPD_USED and vEgoRaw, for a car that speeds up between two SPEED pages (96 ms), also where
+# vEgoRaw reads low: at 3 m/s^2 up to 3 km/h (R9); on five drives the EPS was at most 0.44 km/h above both.
+# Not to be made smaller: the proof of what the car does when the EPS loses its torque (D22, 72.5 to 82.5 km/h) rests on the
+# host never asking for more than the row 2 km/h ahead.
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
+V6_CLAMP_AHEAD_KPH = 2.
 # AT_LIMIT (layout 5, every 0x6B3, revision 3.0): the EPS is at its torque limit: its demand saturated outward or its
 # stall term filling the gap to the limit. Telemetry only: DRIVE
 # goes on. AT_LIMIT_FRAMES 0x6B3 in a row (about 0.3 s) make it persistent, which carstate reports (angle_at_limit)
@@ -802,8 +812,9 @@ class AngleFeedback:
         self.fast_want = FB_FAST_ADDRS[slow["build"]]
         if self.fast_addr != self.fast_want:
           self._fast_restart(None)
-        if (slow["build"], slow["cal_id"]) not in FIRMWARES:
-          self.cal_bad = True
+        pair = (slow["build"], slow["cal_id"])
+        if pair not in FIRMWARES or (pair[0] == V6_BUILD and pair not in V6_CLAMP):
+          self.cal_bad = True             # unknown, or a V6 image whose clamp row this side does not have
         elif (slow["build"], slow["cal_id"]) != self.firmware:
           # the firmware the steering delay is chosen for (steer_actuator_delay), logged once per change
           self.firmware = (slow["build"], slow["cal_id"])
@@ -1131,6 +1142,14 @@ class AngleFeedback:
     floor_ms = max(self.speed["speed_used_kph"] - SPEED_MARGIN_KPH, 0.) / 3.6
     return min(eps_clamp_vm(floor_ms), PANDA_MAX_ANGLE / DEG_TO_CAN)
 
+  def target_cap_deg(self, v_ego_raw: float) -> float | None:
+    """The largest target the sender may ask for: eps_clamp_deg, and on V6 no more than its own row a little ahead of the car."""
+    clamp, row = self.eps_clamp_deg, V6_CLAMP.get(self.firmware) if self.firmware is not None else None
+    if clamp is None or row is None or self.speed is None:
+      return clamp
+    kph = max(self.speed["speed_used_kph"], v_ego_raw * 3.6) + V6_CLAMP_AHEAD_KPH
+    return min(clamp, row[min(int(max(kph, 0.) * 2 + 1e-6), CLAMP_ROW_LEN - 1)] / DEG_TO_CAN)
+
   @property
   def cause(self) -> Cause:
     """The first reason, in this order, that DRIVE is not available on the feedback's side; NONE if it is."""
@@ -1308,7 +1327,7 @@ class AngleSender:
                       Cause.NOT_RUNNING if self.not_running else fb.cause)
     elif (lat_active and fb.ready and fb.reason == Reason.NO_REQUEST and self.standby_frames >= STANDBY_HOLD_FRAMES
           and not drive_rejected and not clamp_hold
-          and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.eps_clamp_deg or 0.)):
+          and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.target_cap_deg(v_ego_raw) or 0.)):
       # Engage from the wheel: the first DRIVE target is exactly the last STANDBY target, which the EPS took as its last
       # accepted target and the panda holds as its last angle; the limits move it to the plan from there.
       self.drive = True
@@ -1325,7 +1344,7 @@ class AngleSender:
       # the target is the measured angle, as in STANDBY.
       plan = wheel_deg if not self.steering_seen and fb.reason == Reason.ANGLE_INVALID else desired_deg
       angle = apply_steer_angle_limits_vm(plan, self.apply_angle_last, v_ego_raw, wheel_deg, True, AngleLimits, self.VM)
-      clamp = fb.eps_clamp_deg
+      clamp = fb.target_cap_deg(v_ego_raw)
       if clamp is not None:
         angle = float(np.clip(angle, -clamp, clamp))
       # the step again, after the lateral-accel ceiling and the EPS's clamp: at a crawl in a tight turn the ceiling moves

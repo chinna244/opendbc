@@ -11,6 +11,7 @@ changes what the car side sends, refuses or raises.
 import importlib.util
 import json
 import os
+import struct
 import random
 
 import pytest
@@ -134,6 +135,7 @@ def k_s0_listed(monkeypatch):
   monkeypatch.setattr(angle, "V6_IMAGES", (*angle.V6_IMAGES, "K-S0"))
   monkeypatch.setitem(angle.FIRMWARES, (angle.V6_BUILD, cal_id), "v6_K-S0")
   monkeypatch.setitem(angle.V53_ITEM_I, (angle.V6_BUILD, cal_id), False)
+  monkeypatch.setitem(angle.V6_CLAMP, (angle.V6_BUILD, cal_id), next(iter(angle.V6_CLAMP.values())))   # an image without its row never steers
 
 
 def limit_payload(set_id=5, env_k=512, raised=True, c6_ok=True, zone=False, twin=False, rel_x=0, rate=False):
@@ -253,7 +255,64 @@ class TestFeedback:
     assert (fb.pass_timer, fb.pass_timer_max) == (900, 4100)
 
 
+STOCK_ROM = ((20, 40, 60, 80, 100, 120, 160, 200, 240), (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862))
+D09_ROM = (STOCK_ROM[0], (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862))      # D09 1.2: the numbers of TestTables are this table's
+
+
+class TestRomPair:
+  def test_speeds_and_values_are_one_pair(self):
+    """Nine each, speeds that rise. Stock's (every V5.x and K image) as the stock firmware has it; the raised one never under it."""
+    assert set(angle_v6.ROM_TABLES) == {"K", "R"} == {r["rom"] for r in angle_v6.V6_ROWS.values()}
+    assert angle_v6.ROM_TABLES["K"] == STOCK_ROM
+    for axis, vals in angle_v6.ROM_TABLES.values():
+      assert len(axis) == len(vals) == 9 and all(b > a for a, b in zip(axis, axis[1:], strict=False))
+    assert all(angle_v6.rom_limit(v, "R") >= angle_v6.rom_limit(v, "K") for v in range(601))
+
+  def test_the_raised_table_on_stocks_speeds_is_wrong(self):
+    # what the host worked out while it knew one axis for every table
+    speeds, vals = angle_v6.ROM_TABLES["R"]
+    if speeds == STOCK_ROM[0]:
+      pytest.skip("this raised image has stock's speeds")
+    off = [abs(angle_v6.rom_line(STOCK_ROM[0], vals, v) - angle_v6.rom_limit(v, "R")) for v in range(601)]
+    assert max(off) > 100
+
+  @pytest.mark.parametrize("rom,env", [("K", "EPS_STOCK_IMAGE"), ("R", "EPS_V6_IMAGE")])
+  def test_the_limit_is_the_images_at_every_speed(self, rom, env):
+    """At all 601 speeds, against both copies of the table in the image's bytes, by the spec's own arithmetic."""
+    if not os.environ.get(env):
+      pytest.skip(f"{env} does not name an image")
+    with open(os.environ[env], "rb") as f:
+      img = f.read()
+    for at in (0x5665A, 0x1D11A):
+      w = struct.unpack_from(">18h", img, at)
+      for v in range(601):
+        i = next((k for k in range(9) if v < w[k]), 9)
+        if i in (0, 9):
+          want = w[9] if i == 0 else w[17]
+        else:
+          x0, x1, y0, y1 = w[i - 1], w[i], w[i + 8], w[i + 9]
+          step = ((v - x0) * ((abs(y1 - y0) << 15) // (x1 - x0))) >> 15
+          want = y0 + step if y1 >= y0 else y0 - step
+        assert angle_v6.rom_limit(v, rom) == want, (hex(at), v)
+
+  def test_a_row_with_speeds_of_its_own(self, monkeypatch):
+    # D24's set E3: the ceiling row on 20 40 45 60 80 120 km/h; the limit it gives is the set's own at its knots
+    axis, ceil = (40, 80, 90, 120, 160, 240), (1724, 1379, 1190, 1193, 1016, 782)
+    row = {**angle_v6.V6_ROWS["R-S1"], "axis6": axis, "ceil6": ceil}
+    monkeypatch.setitem(angle_v6.V6_ROWS, "R-S1", row)
+    monkeypatch.setitem(angle_v6.ROM_TABLES, "R", ((40, 80, 90, 100, 120, 160, 200, 220, 240), (1725, 1379, 1236, 1214, 1217, 1036, 917, 862, 862)))
+    got = {v: angle_v6.applied_limit("R-S1", v, True) for v in range(601)}
+    assert [got[v] for v in (0, *axis[:5])] == [1724, *ceil[:5]] and all(got[v] == 862 for v in range(215, 601))
+    for kph, want in ((42.5, 1284), (55, 1192), (70, 1104), (85, 986), (100, 899), (105, 869)):
+      assert abs(got[int(kph * 2)] - want) <= 1, kph
+    assert angle_v6.cal_over_rom("R-S1") == []
+
+
 class TestTables:
+  @pytest.fixture(autouse=True)
+  def d09_rom(self, monkeypatch):
+    monkeypatch.setitem(angle_v6.ROM_TABLES, "R", D09_ROM)
+
   def test_images(self):
     assert set(angle.V6_IMAGES) <= set(angle_v6.V6_ROWS) and len(set(angle.CAL_IDS_V6)) == len(set(angle.V6_IMAGES))
     for cal_id, name in zip(angle.CAL_IDS_V6, angle.V6_IMAGES, strict=True):
@@ -303,7 +362,6 @@ class TestTables:
 
   def test_rom_r_is_d09s(self):
     # D11 H1: the 200 knot is 862 (D09 1.2), so the ROM line is 862 from 100 km/h; a raised row is min(row, ROM) everywhere
-    assert angle_v6.ROM_VALS["R"] == (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862)
     assert all(angle_v6.rom_limit(v, "R") == 862 for v in range(200, 601))
     assert angle_v6.rom_limit(199, "R") > 862
     row = angle_v6.V6_ROWS["R-S1"]
@@ -316,7 +374,7 @@ class TestTables:
       pytest.skip("EPS_D09_JSON does not name decisions/D09_tables.json")
     with open(D09_JSON) as f:
       d09 = json.load(f)
-    assert tuple(d09["rom"]["rom_r_vals"]) == angle_v6.ROM_VALS["R"] and tuple(d09["rom"]["axis_raw"]) == angle_v6.ROM_AXIS
+    assert (tuple(d09["rom"]["axis_raw"]), tuple(d09["rom"]["rom_r_vals"])) == D09_ROM
     # D09 8's ranges are on D03's rows in the floor form; the firmware's line starts each falling-segment range one raw
     # speed later (R-S1 190, R-S2's third 167), never earlier
     for name, want in d09["cal_over_rom_raw_ranges"].items():
@@ -349,7 +407,7 @@ class TestTables:
     C = _spec_consts()
     assert (C.AXIS6, C.RECIP6, C.STK6, C.STK_FLOOR, C.RL6_CAP) == (angle_v6.AXIS6, angle_v6.RECIP6, angle_v6.STK6, angle_v6.STK_FLOOR,
                                                                   angle_v6.RL6_CAP)
-    assert (C.STOCK_LIM_AXIS, C.STOCK_LIM_VALS, C.ROM_R_VALS) == (angle_v6.ROM_AXIS, *angle_v6.ROM_VALS.values())
+    assert (C.STOCK_LIM_AXIS, C.STOCK_LIM_VALS, C.ROM_R_VALS) == (*STOCK_ROM, D09_ROM[1])
     for name, row in angle_v6.V6_ROWS.items():
       cal = C.V6_CALS[SPEC_CAL[name]]
       c6 = cal["cal6"]
@@ -641,7 +699,7 @@ class TestNoEffect:
 
 def _rom_floor(rom, v):
   """The floor form (spec consts.stock_limit / rom_limit), for the comparison only."""
-  ax, vals = angle_v6.ROM_AXIS, angle_v6.ROM_VALS[rom]
+  ax, vals = angle_v6.ROM_TABLES[rom]
   v = max(-angle_v6.SPEED_MAX_RAW, min(angle_v6.SPEED_MAX_RAW, v))
   if v < ax[0]:
     return vals[0]
