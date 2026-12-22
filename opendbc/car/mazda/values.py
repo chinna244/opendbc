@@ -426,9 +426,10 @@ GAS_PRESSED_HOLD = 16
 # there, untested. Any of them needs a steer-to-zero EPS first (long_capable).
 RACE_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023, CAR.MAZDA_CX9_2021, CAR.MAZDA_3, CAR.MAZDA_6})
 # Engine parts the race is known not to work on (the PCM takes the radar's command or freezes): not offered there,
-# on any platform. SHBT-188K2-F (Mazda 6 diesel, the SH07-188K2-W code, which SH08-188K2-W shares) places its read
-# anew at every power-up: 18 races lost in 159 km, 8 of them after the hold fix (zoomlink e35248afdcdb8f0f).
-RACE_DENIED_PCM_PREFIXES: tuple[bytes, ...] = (b'SHBT-', b'SH07-', b'SH08-')
+# on any platform. None now. SHBT-188K2-F (Mazda 6 diesel, the SH07-188K2-W code, which SH08-188K2-W shares) was, with
+# 18 races lost in 159 km (zoomlink e35248afdcdb8f0f): the hold was timed to a guessed read, let go ahead of a read that
+# came late, or was paused by two stray bus errors, and the panda does none of those since 2026-12-21.
+RACE_DENIED_PCM_PREFIXES: tuple[bytes, ...] = ()
 
 
 def race_denied(engine_fw: list[bytes]) -> bool:

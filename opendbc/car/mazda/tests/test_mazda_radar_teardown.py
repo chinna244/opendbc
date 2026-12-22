@@ -438,17 +438,21 @@ class TestLongModeToggle:
     assert param & MazdaSafetyFlags.RADAR_RACE and not param & MazdaSafetyFlags.LONG
     assert not CP.flags & MazdaFlags.RADAR_TEARDOWN
 
-  @pytest.mark.parametrize("part", [b'SHBT-188K2-F\x00\x00', b'SH07-188K2-W\x00\x00', b'SH08-188K2-W\x00\x00'])
-  def test_a_denied_pcm_runs_the_teardown_whatever_the_param(self, part):
-    CP = car_params(alpha_long=True, teardown=True, car_fw=[pcm_fw(part)])
+  def test_a_denied_pcm_runs_the_teardown_whatever_the_param(self, monkeypatch):
+    monkeypatch.setattr("opendbc.car.mazda.values.RACE_DENIED_PCM_PREFIXES", (b'DENY-',))
+    CP = car_params(alpha_long=True, teardown=True, car_fw=[pcm_fw(b'DENY-188K2-A\x00\x00')])
     assert not offer(CP).radar_method
     apply_long_mode(CP, {RADAR_MODE_PARAM: RADAR_MODE_RACE})
     assert CP.flags & MazdaFlags.RADAR_TEARDOWN
     assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.LONG
 
-  def test_the_other_diesel_part_is_not_denied(self):
-    # the CX-8's SH32 races clean (zoomlink 9cfeb4f1fd28ac2a): the deny list is by part, not by fuel
-    assert offer(car_params(CAR.MAZDA_CX8_2023, alpha_long=True, car_fw=[pcm_fw(b'SH32-188K2-B\x00\x00')])).stock_switch
+  @pytest.mark.parametrize(("platform", "part"), [
+    (CAR.MAZDA_CX8_2023, b'SH32-188K2-B\x00\x00'), (CAR.MAZDA_6, b'SHBT-188K2-F\x00\x00'),
+    (CAR.MAZDA_6, b'SH07-188K2-W\x00\x00'), (CAR.MAZDA_6, b'SH08-188K2-W\x00\x00'),
+  ])
+  def test_the_diesels_race(self, platform, part):
+    eps = eps_fw(sorted(STEER_TO_ZERO_EPS_FW)[0])
+    assert offer(car_params(platform, alpha_long=True, car_fw=eps + [pcm_fw(part)])).stock_switch
 
   def test_teardown_replaces_the_race(self):
     CP = car_params(alpha_long=True, teardown=True)
@@ -542,10 +546,11 @@ class TestLongOffer:
     assert CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.RADAR_RACE
 
   @pytest.mark.parametrize("fw", [
-    [pcm_fw(b'SHBT-188K2-F\x00\x00')],  # a part the race fails on
+    [pcm_fw(b'DENY-188K2-A\x00\x00')],  # a part the race fails on
     [],                                   # unread: nothing to hold against the deny list
   ])
-  def test_no_race_without_a_part_it_can_be_trusted_on(self, fw):
+  def test_no_race_without_a_part_it_can_be_trusted_on(self, fw, monkeypatch):
+    monkeypatch.setattr("opendbc.car.mazda.values.RACE_DENIED_PCM_PREFIXES", (b'DENY-',))
     params = {RADAR_MODE_PARAM: RADAR_MODE_RACE}
     for alpha_long in (False, True):
       CP = set_up_car(CAR.MAZDA_6, alpha_long=alpha_long, car_fw=self.STZ + fw, params=params)
