@@ -12,7 +12,7 @@ from opendbc.car.mazda.angle import ANGLE_DRIVE_MODEL, ANGLE_MODEL_BODIES, ANGLE
                                     FB_ADDRS, LKAS_ADDR, MARKER, MODE_DRIVE, decode_m1
 from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, STEER_ACTUATOR_DELAY as ANGLE_STEER_ACTUATOR_DELAY, \
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
-from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, LKAS_LIMITS, TORQUE_TUNES, CAR, CarControllerParams, MazdaFlags, \
+from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, LKAS_LIMITS, TORQUE_TUNES, V6_EPS_FW, CAR, CarControllerParams, MazdaFlags, \
   MazdaSafetyFlags, WMI, g46l_radar, long_capable, platform_from_vin, steer_to_zero_eps
 from opendbc.car.vin import Vin, is_valid_vin
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
@@ -63,6 +63,8 @@ class CarInterface(CarInterfaceBase):
     if any(b'+' in fw for fw in eps_fw):
       if not eps_fw.isdisjoint(ANGLE_EPS_FW):
         ret.flags |= MazdaFlags.ANGLE_EPS.value
+        if V6_EPS_FW in eps_fw:
+          ret.flags |= MazdaFlags.ANGLE_EPS_V6.value
         ret.steerControlType = structs.CarParams.SteerControlType.angle
         if str(candidate) in ANGLE_MODEL_BODIES:
           # the CX-5 2022's body on the CX-5 bodies the panda row was built for

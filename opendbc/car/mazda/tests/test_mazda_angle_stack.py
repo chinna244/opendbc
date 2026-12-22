@@ -37,6 +37,7 @@ from opendbc.safety.tests.libsafety import libsafety_py
 from opendbc.sunnypilot.car.lateral_tune import get_steer_rail_schedule
 
 ANGLE_FW = b'KSD5+3210X+C+00' + b'\x00' * 9
+V6_FW = b'KSD5+3210X+D+00' + b'\x00' * 9
 
 
 def steer_frame(angle_01deg, ctr):
@@ -317,15 +318,16 @@ def car_control(lat_active, angle_deg):
   return cc.as_reader()
 
 
-def run(phases, v=20., sim=None, controlsd=False, pause=None):
+def run(phases, v=20., sim=None, controlsd=False, pause=None, fw=None):
   """phases: (name, frames, lat_active, desired(i) -> deg, sim setup(sim, i) or None). lat_active may be a
   function of the records so far (selfdrived's view: it sees the previous carState).
   controlsd: lat_active is what openpilot wants (cruise or MADS lateral engaged, which the panda follows), and
   CC.latActive is gated on it the way controlsd gates it: off on the previous carState's steerFaultTemporary or
   steerFaultPermanent, and at |vEgo| <= max(minSteerSpeed, 0.3) or standstill (steerAtStandstill False)."""
-  ci = stack_interface(CAR.MAZDA_CX5_2022, car_fw=eps_fw(ANGLE_FW))
-  assert ci.CP.flags & MazdaFlags.ANGLE_EPS
   sim = AngleEpsCar() if sim is None else sim
+  # the part number that goes with the build the EPS names, unless a test gives another
+  ci = stack_interface(CAR.MAZDA_CX5_2022, car_fw=eps_fw(fw or (V6_FW if sim.build == angle.V6_BUILD else ANGLE_FW)))
+  assert ci.CP.flags & MazdaFlags.ANGLE_EPS
   sim.state.update(v=v, gear=D, brake=False, armed=True)
   safety = libsafety_py.libsafety
   safety.set_current_safety_param_sp(0)

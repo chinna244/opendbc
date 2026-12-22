@@ -277,6 +277,9 @@ class MazdaFlags(IntFlag):
   # Alpha long by radar teardown, the default: the radar is put in its programming session over UDS and
   # openpilot stands in for it (radar_session.py). Cleared where the driver picks the race (long_mode.py).
   RADAR_TEARDOWN = 256
+
+  # With ANGLE_EPS: the EPS answers V6's part number (V6_EPS_FW), so its build has to be V6's, and any other angle EPS's must not.
+  ANGLE_EPS_V6 = 1024
   # 512 was RACE_PCM until 2026-12: race_offered reads the engine part from carFw instead, since a cached
   # CarParams from before the flag hid the radar method until the next car start. Do not reuse it.
 
@@ -385,16 +388,21 @@ STEER_TO_ZERO_EPS_FW = {
   b'K0A1-3210X-A-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',  # CX-8 2023 (Japan)
   b'KBST-3210X-A-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
   b'KSD5+3210X+C+00\x00\x00\x00\x00\x00\x00\x00\x00\x00',  # the angle EPS: KSD5-3210X-C plus the angle loop
+  b'KSD5+3210X+D+00\x00\x00\x00\x00\x00\x00\x00\x00\x00',  # the same, V6 (build 0x16)
   b'KSD5-3210X-C-00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
 }
 
 # The in-EPS angle loop on KSD5-3210X-C, wire protocol M1 (angle.py). One byte of the image turns every
-# F188 separator into '+'. F188 does not tell the builds apart: the run-time check is the (BUILD, CAL_ID)
+# F188 separator into '+'. F188 does not tell the builds up to 0x15 apart: the run-time check is the (BUILD, CAL_ID)
 # pair on the 0x6B3 IDENT page and LAYOUT 4 on every 0x6B3. Angle mode runs for an EPS on this list on any
 # Mazda (angle.ANGLE_MODEL_BODIES); with angle mode off it steers by torque as the stock KSD5-C. Any other
 # '+' EPS is dashcam only.
+# V6 raises the stock limit table, which torque steering would use past all of V6's own checks, and the EPS names its build only in angle
+# mode. So V6 has a number of its own: it never steers by torque (sunnypilot/car/mazda/angle_mode.py), and no openpilot from before it knows it.
+V6_EPS_FW = b'KSD5+3210X+D+00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
 ANGLE_EPS_FW = {
   b'KSD5+3210X+C+00\x00\x00\x00\x00\x00\x00\x00\x00\x00',
+  V6_EPS_FW,
 }
 
 # Platforms that ship the steer-to-zero EPS from the factory: what an unread EPS falls back to.
