@@ -32,20 +32,6 @@ def _find(img: bytes, words: bytes, area) -> list[int]:
   return out
 
 
-def axes(img: bytes) -> list[tuple[tuple[int, ...], tuple[int, ...]]]:
-  """Every (axis, reciprocals) in the calibration area: six s32 from 0, rising, and floor(2^16 / width) of each segment."""
-  out = []
-  for a in range(CAL_AREA[0], CAL_AREA[1] - 44, 4):
-    if img[a:a + 4] != b"\0\0\0\0" or img[a + 4:a + 6] != b"\0\0":
-      continue
-    v = struct.unpack_from(">11i", img, a)
-    ax, rq = v[:6], v[6:]
-    if ax[5] <= SPEED_MAX_RAW and all(y > x for x, y in zip(ax, ax[1:], strict=False)) and \
-       rq == tuple((1 << 16) // (y - x) for x, y in zip(ax, ax[1:], strict=False)):
-      out.append((ax, rq))
-  return out
-
-
 def cap_problems(img: bytes, name: str) -> list[str]:
   """The host's angle cap is a safety function: what the car does when the EPS loses its torque is proved for targets that are never over
   the image's own clamp row AHEAD_RAW further on (D22, review 11.20). At all 601 speeds, by the image's bytes at the row's own address,
@@ -74,9 +60,7 @@ def problems(img: bytes, name: str) -> list[str]:
     return ["not a 0x60000 byte image"]
   if name not in angle_v6.V6_ROWS or name not in angle.V6_IMAGES:
     return [f"{name} is not an image of this side"]
-  out, row, found = [], angle_v6.V6_ROWS[name], axes(img)
-  if found != [(tuple(angle_v6.AXIS6), tuple(angle_v6.RECIP6))]:
-    out.append(f"speed axis and reciprocals: the image has {found or 'none'}, angle_v6.py {angle_v6.AXIS6} {angle_v6.RECIP6}")
+  out, row = [], angle_v6.V6_ROWS[name]
   if img[CAL6[0]:CAL6[0] + 4] != CAL6_MAGIC:
     out.append(f"cal6: no block at {CAL6[0]:#x}, an image of another layout")
   for k in ("ceil6", "rl6"):

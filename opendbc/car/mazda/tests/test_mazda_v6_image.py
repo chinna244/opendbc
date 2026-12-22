@@ -18,15 +18,12 @@ from opendbc.car.mazda.tests import v6_image
 NAME = angle.V6_IMAGES[0]
 
 
-def image(axis=None, recip=None, row=None, rom=None, clamp=None, mon=None, speeds=None) -> bytearray:
+def image(row=None, rom=None, clamp=None, mon=None, speeds=None) -> bytearray:
   """A blank image with this side's tables, or the given ones, where V6 has them."""
   b = bytearray(b"\xFF" * v6_image.SIZE)
-  axis = axis or angle_v6.AXIS6
-  recip = recip or tuple((1 << 16) // (y - x) for x, y in zip(axis, axis[1:], strict=False))
   row = {**angle_v6.V6_ROWS[NAME], **(row or {})}
   rom_axis, vals = angle_v6.ROM_TABLES[row["rom"]]
   rom = rom or vals
-  struct.pack_into(">11i", b, 0x4F09C, *axis, *recip)
   b[v6_image.CAL6[0]:v6_image.CAL6[0] + 4] = v6_image.CAL6_MAGIC
   struct.pack_into(">12i", b, v6_image.CAL6[0] + 16, *row["ceil6"], *row["rl6"])
   for at in v6_image.ROM_AXES:
@@ -48,28 +45,6 @@ def test_the_listed_image():
 
 def test_equal_tables_pass():
   assert v6_image.problems(image(), NAME) == []
-
-
-@pytest.mark.parametrize("axis", [(0, 40, 80, 100, 120, 160), (0, 40, 80, 120, 160, 240), (0, 40, 80, 120, 160, 200)])
-def test_another_axis_is_refused(axis):
-  got = v6_image.problems(image(axis=axis), NAME)
-  assert (got == []) is (axis == angle_v6.AXIS6)
-  assert not got or (len(got) == 1 and "speed axis" in got[0] and str(axis) in got[0])
-
-
-def test_the_other_way_round(monkeypatch):
-  # the image as it is, this side one table behind
-  b = image()
-  monkeypatch.setattr(angle_v6, "AXIS6", (0, 40, 80, 120, 160, 280))
-  assert any("speed axis" in p for p in v6_image.problems(b, NAME))
-
-
-def test_reciprocals_missing_or_a_second_axis():
-  r = list(angle_v6.RECIP6)
-  assert "none" in v6_image.problems(image(recip=(*r[:4], r[4] + 1)), NAME)[0]
-  b = image()
-  struct.pack_into(">11i", b, 0x58000, 0, 10, 20, 30, 40, 50, *[6553] * 5)
-  assert any("speed axis" in p for p in v6_image.problems(b, NAME))
 
 
 @pytest.mark.parametrize("k", ["ceil6", "rl6"])

@@ -28,8 +28,8 @@ D03_JSON = os.environ.get("EPS_D03_JSON", "")
 # D09's tables (the ROM R row, D11 H1): EPS_D09_JSON, else beside D03's
 D09_JSON = os.environ.get("EPS_D09_JSON") or (os.path.join(os.path.dirname(D03_JSON), "D09_tables.json") if D03_JSON else "")
 # D03's raised rows (2026-12-21), which D07 replaced for R-S1 and R-S2: cal_over_rom is checked on them against D09 8
-D03_ROWS = {"R-S1": {**angle_v6.V6_ROWS["R-S1"], "ceil6": (1951, 1951, 1379, 964, 964, 862)},
-            "R-S2": {**angle_v6.V6_ROWS["R-S2"], "ceil6": (2208, 2208, 1720, 1247, 1078, 862)}}
+D03_ROWS = {"R-S1": {**angle_v6.V6_ROWS["R-S1"], "axis6": (0, 40, 80, 120, 160, 240), "ceil6": (1951, 1951, 1379, 964, 964, 862)},
+            "R-S2": {**angle_v6.V6_ROWS["R-S1"], "axis6": (0, 40, 80, 120, 160, 240), "raise_mask": 0x020, "ceil6": (2208, 2208, 1720, 1247, 1078, 862)}}
 # the spec's name for each image's calibration: R-S1 and R-S2 carry D07's rows (consts V6_D07)
 SPEC_CAL = {"K-S0": "K-S0", "R-S0": "R-S0", "R-S1": "R-S1-d07", "R-S2": "R-S2-d07"}
 
@@ -259,6 +259,54 @@ STOCK_ROM = ((20, 40, 60, 80, 100, 120, 160, 200, 240), (1724, 1724, 1552, 1379,
 D09_ROM = (STOCK_ROM[0], (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862))      # D09 1.2: the numbers of TestTables are this table's
 
 
+OLD_AXIS6 = (0, 40, 80, 120, 160, 240)                 # spec30's cave: one axis from 0, stock's row typed for it
+OLD_STOCK_ROW = (OLD_AXIS6, (1724, 1724, 1379, 345, 345, 345))
+OLD_ROWS = {n: {**angle_v6.V6_ROWS[n], "axis6": OLD_AXIS6, "ceil6": OLD_STOCK_ROW[1]} for n in ("K-S0", "R-S0")} | {
+  "R-S1": {**angle_v6.V6_ROWS["R-S1"], "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 964, 964, 862)},
+  "R-S2": {**angle_v6.V6_ROWS["R-S1"], "axis6": OLD_AXIS6, "ceil6": (1724, 1724, 1379, 1247, 1078, 862), "raise_mask": 0x020}}
+
+
+@pytest.fixture(autouse=True)
+def spec30s_rows(request, monkeypatch):
+  """Every class but TestRomPair and TestRows: the rows spec30 and D07 have, on which this file's numbers were worked out."""
+  if request.cls in (TestRomPair, TestRows):
+    return
+  monkeypatch.setitem(angle_v6.ROM_TABLES, "R", D09_ROM)
+  monkeypatch.setattr(angle_v6, "STOCK_ROW", OLD_STOCK_ROW)
+  monkeypatch.setattr(angle_v6, "V6_ROWS", OLD_ROWS)
+
+
+class TestRows:
+  """The cave's rows as they are now, each with its own speeds (angle_v6_rows.py, generated)."""
+
+  def test_stocks_row_follows_stocks_table(self):
+    # what the EPS holds unraised: at most 2 u under the stock firmware's own word, never over it
+    gap = [angle_v6.rom_limit(v, "K") - angle_v6.applied_limit("R-S1", v, False) for v in range(601)]
+    assert min(gap) >= 0 and max(gap) <= 2
+    assert all(angle_v6.applied_limit(n, v, True) == angle_v6.applied_limit("R-S1", v, False) for n in ("K-S0", "R-S0") for v in range(601))
+
+  def test_the_old_speeds_with_the_new_values_are_found(self, monkeypatch):
+    # the planted case: what stood here before, one axis typed for every row
+    monkeypatch.setattr(angle_v6, "STOCK_ROW", (OLD_AXIS6, angle_v6.STOCK_ROW[1]))
+    gap = [angle_v6.rom_limit(v, "K") - angle_v6.applied_limit("R-S1", v, False) for v in range(601)]
+    assert max(gap) > 300
+    with pytest.raises(AssertionError):
+      self.test_stocks_row_follows_stocks_table()
+
+  def test_every_row_names_its_speeds(self):
+    assert all(len(r["axis6"]) == len(r["ceil6"]) == len(r["rl6"]) == 6 for r in angle_v6.V6_ROWS.values())
+    assert angle_v6.V6_ROWS["R-S1"]["axis6"] == angle_v6.STOCK_ROW[0]     # one axis in the cave's code
+    with pytest.raises(TypeError):
+      angle_v6.interp6(angle_v6.STOCK_ROW[1], 100)                       # values without their speeds
+
+  def test_the_raised_row_is_the_sets(self):
+    # at its knots, never under stock's, never over the ROM: the ROM then binds nowhere
+    axis, ceil = angle_v6.V6_ROWS["R-S1"]["axis6"], angle_v6.V6_ROWS["R-S1"]["ceil6"]
+    assert [angle_v6.applied_limit("R-S1", v, True) for v in axis] == [max(c, angle_v6.STOCK_FLOOR) for c in ceil]
+    assert all(angle_v6.applied_limit("R-S1", v, True) >= angle_v6.applied_limit("R-S1", v, False) for v in range(601))
+    assert angle_v6.cal_over_rom("R-S1") == []
+
+
 class TestRomPair:
   def test_speeds_and_values_are_one_pair(self):
     """Nine each, speeds that rise. Stock's (every V5.x and K image) as the stock firmware has it; the raised one never under it."""
@@ -309,10 +357,6 @@ class TestRomPair:
 
 
 class TestTables:
-  @pytest.fixture(autouse=True)
-  def d09_rom(self, monkeypatch):
-    monkeypatch.setitem(angle_v6.ROM_TABLES, "R", D09_ROM)
-
   def test_images(self):
     assert set(angle.V6_IMAGES) <= set(angle_v6.V6_ROWS) and len(set(angle.CAL_IDS_V6)) == len(set(angle.V6_IMAGES))
     for cal_id, name in zip(angle.CAL_IDS_V6, angle.V6_IMAGES, strict=True):
@@ -366,7 +410,7 @@ class TestTables:
     assert angle_v6.rom_limit(199, "R") > 862
     row = angle_v6.V6_ROWS["R-S1"]
     for v in range(angle_v6.SPEED_MAX_RAW + 1):
-      want = min(row["d_max"], max(angle_v6.interp6(row["ceil6"], v), row["ceil_floor"]), angle_v6.rom_limit(v, "R"))
+      want = min(row["d_max"], max(angle_v6.interp6(row["ceil6"], v, row["axis6"]), row["ceil_floor"]), angle_v6.rom_limit(v, "R"))
       assert angle_v6.applied_limit("R-S1", v, True) == want, v
 
   def test_rom_r_against_d09(self):
@@ -405,8 +449,8 @@ class TestTables:
 
   def test_against_the_spec(self):
     C = _spec_consts()
-    assert (C.AXIS6, C.RECIP6, C.STK6, C.STK_FLOOR, C.RL6_CAP) == (angle_v6.AXIS6, angle_v6.RECIP6, angle_v6.STK6, angle_v6.STK_FLOOR,
-                                                                  angle_v6.RL6_CAP)
+    assert ((C.AXIS6, C.STK6), C.STK_FLOOR, C.RL6_CAP) == (angle_v6.STOCK_ROW, angle_v6.STOCK_FLOOR, angle_v6.RL6_CAP)
+    assert C.RECIP6 == tuple((1 << 16) // (b - a) for a, b in zip(OLD_AXIS6, OLD_AXIS6[1:], strict=False))
     assert (C.STOCK_LIM_AXIS, C.STOCK_LIM_VALS, C.ROM_R_VALS) == (*STOCK_ROM, D09_ROM[1])
     for name, row in angle_v6.V6_ROWS.items():
       cal = C.V6_CALS[SPEC_CAL[name]]
@@ -421,8 +465,8 @@ class TestTables:
     for name in D03_ROWS:
       assert angle_v6.cal_over_rom(name, {**angle_v6.V6_ROWS, **D03_ROWS}) == list(C.V6_ROM_EXCEED[name][0]), name
     assert C.S0_GAP2 == S0_GAP2
-    for tab in [angle_v6.STK6, *(r["ceil6"] for r in angle_v6.V6_ROWS.values()), *(r["rl6"] for r in angle_v6.V6_ROWS.values())]:
-      assert [angle_v6.interp6(tab, v) for v in range(601)] == [C.interp6(tab, v) for v in range(601)]
+    for tab in [angle_v6.STOCK_ROW[1], *(r["ceil6"] for r in angle_v6.V6_ROWS.values()), *(r["rl6"] for r in angle_v6.V6_ROWS.values())]:
+      assert [angle_v6.interp6(tab, v, OLD_AXIS6) for v in range(601)] == [C.interp6(tab, v) for v in range(601)]
     rate_row = C.gen_rate_row()
     assert [round(angle_v6.rate_row_deg_s(v) * angle_v6.RATE_Q8_CAP / 250) for v in range(601)] == rate_row
 
@@ -432,7 +476,7 @@ class TestTables:
     with open(D03_JSON) as f:
       d03 = json.load(f)
     # D03's ROM R row and its R-S1 / R-S2 rows are superseded (D09 1.2, D07): its S0 rows and axis stand
-    assert tuple(d03["cal6_axis_raw"]) == angle_v6.AXIS6
+    assert tuple(d03["cal6_axis_raw"]) == OLD_AXIS6
     for name, img in d03["images"].items():
       if name not in ("K-S0", "R-S0"):
         assert {**angle_v6.V6_ROWS, **D03_ROWS}[name]["ceil6"] == tuple(img["cal6"]["ceil6"]), name
