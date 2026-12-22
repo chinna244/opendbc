@@ -98,11 +98,11 @@ CAL_ID_R9G = 0x6ADB
 CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
 # PLACEHOLDER: R-S1's CAL_ID until its image is final (refill_v6.sh fills it here and in mazda_angle.h)
 CAL_ID_V6_PLACEHOLDER = 0x6222
-CAL_IDS_V6 = (CAL_ID_V6_PLACEHOLDER,)
+CAL_IDS_V6 = (0x1A15,)
 V6_IMAGES = ("R-S1",)
 # the one image each listed CAL_ID stands for, by its sha256; empty while the CAL_ID is the placeholder. Nothing here can see the image:
 # the kit pins the same sha (eps_flash session.V6_RESULT_SHA256), and the tests hold image, CAL_ID and pin together (test_mazda_v6_identity.py)
-V6_IMAGE_SHA256: dict[int, str] = {}
+V6_IMAGE_SHA256: dict[int, str] = {0x1A15: "19393dc82d1a317326345b8faa19387c25295dc0de23da93e0667cd013ee8c08"}
 CAL_ID = CAL_IDS_V6[0]    # the newest build's first image
 CLAMP_ROW_LEN = 601       # raw 0.5 km/h, 0 to 300 km/h
 V6_CLAMP = {(V6_BUILD, c): CLAMP_ROWS[name] for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)

@@ -18,12 +18,12 @@ UNASKED_TORQUE_S = 0.9
 # V6's own end of steering lets its torque fall more slowly: the most that is healthy at each moment after it, as ((s, counts), ...), without a
 # hand on the wheel, with one, and with CANCEL pressed in the fall. Nothing here is compared with it while the drive runs: the tests show that every
 # curve is under UNASKED_TORQUE_ON before UNASKED_TORQUE_S is over. A slower one would be told as a fault, so no V6 is released without the curve
-# of its final image. PROVISIONAL: from k20 (20 km/h at 1850 units, release step 9), 14,981 simulated ends, before the cure for the single wrong tick
-V6_END_FALL_PROVISIONAL = True
+# of its final image: 19393dc8
+V6_END_FALL_PROVISIONAL = False
 V6_END_FALL: dict[str, tuple[tuple[float, float], ...]] | None = {
-  "no hand": ((0.0, 1328), (0.1, 1164), (0.2, 1001), (0.3, 837), (0.4, 673), (0.5, 510), (0.6, 346), (0.7, 183), (0.8, 19)),
+  "no hand": ((0.0, 1334), (0.1, 1171), (0.2, 1008), (0.3, 844), (0.4, 680), (0.5, 516), (0.6, 353), (0.7, 189), (0.8, 25), (0.9, 0)),
   "hand": ((0.0, 1223), (0.1, 1070), (0.2, 924), (0.3, 779), (0.4, 634), (0.5, 488), (0.6, 343), (0.7, 197), (0.8, 52), (0.9, 0)),
-  "cancel": ((0.0, 1328), (0.1, 1164), (0.2, 1008), (0.3, 850), (0.4, 693), (0.5, 536), (0.6, 379), (0.7, 222), (0.8, 65), (0.9, 0)),
+  "cancel": ((0.0, 1334), (0.1, 1171), (0.2, 1008), (0.3, 844), (0.4, 680), (0.5, 516), (0.6, 353), (0.7, 189), (0.8, 25), (0.9, 0)),
 }
 UNASKED_TORQUE_FRAMES = 3          # of 0x241 in a row (12 ms each), to begin and to end
 LKAS_EFFECTIVE_MAX = 1300          # the EPS clamps to 1724 units, 1244 counts: more is an empty frame (raw 0 reads -2048), not a torque

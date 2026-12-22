@@ -83,7 +83,7 @@
 // Each of its images has its own CAL_ID; only the one for a car is listed here, with MAZDA_ANGLE_BUILD_V6
 // (angle.py CAL_IDS_V6): the first raised one. Its stock-authority images are proof fixtures and are refused.
 #define MAZDA_ANGLE_BUILD_V6    0x16U
-#define MAZDA_ANGLE_CAL_IDS_V6  {0x6222U}
+#define MAZDA_ANGLE_CAL_IDS_V6  {0x1A15U}
 
 // 0x082 checksum (byte 4) over the 15-bit angle and the counter, matched on every frame of a drive
 static bool mazda_steer_checksum_valid(const CANPacket_t *msg) {
