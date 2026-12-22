@@ -38,7 +38,7 @@ ANGLE_FW = b'KSD5+3210X+C+00' + b'\x00' * 9
 V4_CAL_ID = 0x13B7  # cal_target_r9b: the block v3, v4 and v5 carry, refused with all of them
 STOCK_FW = b'KSD5-3210X-C-00' + b'\x00' * 9
 CAL_ID = angle.CAL_ID
-# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its S0 image)
+# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its first listed image)
 CAL_OF = {**dict(angle.FIRMWARES.keys()), angle.V6_BUILD: angle.CAL_IDS_V6[0]}
 
 
@@ -1131,9 +1131,9 @@ class TestRevision24:
     assert angle.FIRMWARES == {(0x13, 0xFA90): "cal_target_r9c", (0x14, 0xFA90): "cal_target_r9c",
                                (0x15, angle.CAL_ID_R9G): "cal_target_r9g",
                                **{(0x16, c): f"v6_{name}" for c, name in zip(angle.CAL_IDS_V6, angle.V6_IMAGES, strict=True)}}
-    # each V6 CAL_ID names one of the four images (D03), once, an S0 first
-    assert set(angle.V6_IMAGES) <= {"K-S0", "R-S0", "R-S1", "R-S2"} and len(set(angle.V6_IMAGES)) == len(angle.CAL_IDS_V6)
-    assert angle.V6_IMAGES[0].endswith("-S0")
+    # each V6 CAL_ID names one raised image, once, R-S1 first; the S0 images are proof fixtures, never listed (D17)
+    assert set(angle.V6_IMAGES) <= {"R-S1", "R-S2"} and len(set(angle.V6_IMAGES)) == len(angle.CAL_IDS_V6)
+    assert angle.V6_IMAGES[0] == "R-S1"
     assert (angle.BUILD_ID, angle.BUILDS, angle.CAL_ID, angle.CAL_ID_R9C, angle.LAYOUT_VERSION) == \
       (0x16, (0x13, 0x14, 0x15, 0x16), angle.CAL_IDS_V6[0], 0xFA90, 5)
     assert not hasattr(angle, "BUILD_V4") and not hasattr(angle, "LAYOUT_BUILDS") and not hasattr(angle, "PLAN_LEAD_S")
@@ -1183,14 +1183,25 @@ class TestRevision24:
     assert fb.permanent_fault and fb.firmware is None and not fb.ready and fb.steer_actuator_delay is None
     assert fb.cause == (angle.Cause.BUILD_OLD if build < angle.BUILD_ID else angle.Cause.BUILD_NEW)
 
+  @pytest.mark.parametrize("build,cal_id", [(0x14, 0x205E), (0x15, 0xAB6A), (0x16, 0xAB6A), (0x17, 0xA730), (0x18, 0x7B8B), (0x19, 0x0DB3)])
+  def test_another_firmware_on_our_build_numbers_is_refused(self, build, cal_id):
+    # a public firmware that reuses our build numbers with its own CAL_IDs: never steered, never named as one of ours
+    fb = AngleFeedback()
+    for c in range(6):
+      _feed(fb, [(angle.FB_SLOW_ADDR, slow(c, build=build, payload=[build, *cal_id.to_bytes(2, "big")])),
+                 (angle.FB_FAST_ADDRS.get(build, angle.FB_FAST_ADDR), fast(c))])
+    assert fb.permanent_fault and not fb.ready and fb.firmware is None and fb.steer_actuator_delay is None
+    assert fb.cause == (angle.Cause.CAL_UNKNOWN if build in angle.BUILDS else angle.Cause.BUILD_NEW)
+
   @pytest.mark.parametrize("build", [0x13, 0x14, 0x15, 0x16])
   def test_v51_v52_and_v53_steer(self, build):
-    # v5.1 and v5.2 with cal_target_r9c, v5.3 with cal_target_r9g, V6 with its S0 image: ready, the same delay, the firmware named by its own build
+    # v5.1 and v5.2 with cal_target_r9c, v5.3 with cal_target_r9g, V6 with its first listed image: ready, the same delay, the firmware named by its own build
     fb = _ready_fb(build=build)
     assert fb.ready and not fb.permanent_fault and fb.firmware == (build, CAL_OF[build])
     assert fb.steer_actuator_delay == angle.STEER_ACTUATOR_DELAY
 
-  @pytest.mark.parametrize("cal_id", [*OLD_CAL_IDS, angle.CAL_ID ^ 1, angle.CAL_ID ^ 0x8000, 0x0000, 0xFFFF, angle.CAL_ID_R9C, 0xFA78, 0x16A2, 0x00C9])
+  @pytest.mark.parametrize("cal_id", [*OLD_CAL_IDS, angle.CAL_ID ^ 1, angle.CAL_ID ^ 0x8000, 0x0000, 0xFFFF, angle.CAL_ID_R9C, 0xFA78, 0x16A2, 0x00C9,
+                                      0x6000, 0x6111, 0x6333])   # listed while V6's S0 images and R-S2 were
   def test_other_cal_ids_refuse_drive(self, cal_id):
     # the listed build with any other calibration, mid-run or at the run's start: refused for good, sticky
     fb = _ready_fb()

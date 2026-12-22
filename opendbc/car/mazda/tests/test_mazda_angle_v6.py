@@ -122,10 +122,18 @@ def slow_frame_ok_v53(s):
 
 
 def cal_of(image):
-  """The CAL_ID of a V6 image, skipping the test if that image is not shipped (refill_v6.sh named fewer)."""
-  if image not in angle.V6_IMAGES:
-    pytest.skip(f"{image} is not one of V6_IMAGES")
   return angle.CAL_IDS_V6[angle.V6_IMAGES.index(image)]
+
+
+@pytest.fixture
+def k_s0_listed(monkeypatch):
+  """The K-S0 proof fixture beside the car images, as if listed, for the checks of an image that raises nothing."""
+  cal_id = 0x6111
+  assert "K-S0" not in angle.V6_IMAGES and cal_id not in angle.CAL_IDS_V6
+  monkeypatch.setattr(angle, "CAL_IDS_V6", (*angle.CAL_IDS_V6, cal_id))
+  monkeypatch.setattr(angle, "V6_IMAGES", (*angle.V6_IMAGES, "K-S0"))
+  monkeypatch.setitem(angle.FIRMWARES, (angle.V6_BUILD, cal_id), "v6_K-S0")
+  monkeypatch.setitem(angle.V53_ITEM_I, (angle.V6_BUILD, cal_id), False)
 
 
 def limit_payload(set_id=5, env_k=512, raised=True, c6_ok=True, zone=False, twin=False, rel_x=0, rate=False):
@@ -539,7 +547,7 @@ class TestWatch:
     r.step(cnt=over, reason=Reason.NO_REQUEST)
     assert r.w.ceiling_over_frames == 90
 
-  def test_ceiling_counter_s0_is_the_stock_line_and_no_image_counts_nothing(self):
+  def test_ceiling_counter_s0_is_the_stock_line_and_no_image_counts_nothing(self, k_s0_listed):
     r = self._ceiling_run("K-S0")
     stock = angle_v6.ceiling_line(angle_v6.applied_limit("K-S0", 100, False))
     r.step(cnt=4 * stock)

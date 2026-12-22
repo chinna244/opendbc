@@ -44,7 +44,7 @@ TORQUE_PARAMS = (0, MazdaSafetyFlags.EPS_HW, tm.RACE, tm.RACE | tm.RETIRED_PCM_H
 DT_US = 10000  # 100 Hz
 RATE_MAX = 25  # 0.1 deg per frame, mazda_angle.h MAZDA_ANGLE_RATE_MAX: 250 deg/s
 CAL_ID = angle.CAL_ID  # the newest listed pair's (mazda_angle.h MAZDA_ANGLE_CAL_ID)
-# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its S0 image)
+# each listed build's CAL_ID (v5.1 / v5.2: cal_target_r9c, v5.3: cal_target_r9g, V6: its first listed image)
 CAL_OF = {**dict(angle.FIRMWARES.keys()), angle.V6_BUILD: angle.CAL_IDS_V6[0]}
 # every pair an earlier firmware was driven on, the void 2.8 trials' and r9a's v12 block: refused now
 OLD_PAIRS = ((0x0A, 0xF272), (0x0C, 0x7D80), (0x0C, 0xDAA2), (0x0D, 0x1598), (0x0E, 0x7228), (0x0E, 0xEF73), (0x0F, 0x6073),
@@ -781,7 +781,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertEqual((angle.FB_FAST_ADDR, angle.FB_FAST_ADDR_PREV), (0x219, 0x6B2))
 
   def test_v6_cal_ids_match_angle_py(self):
-    # V6's images: one list here and in mazda_angle.h, S0 first, no CAL_ID twice or shared with another build's
+    # V6's car images: one list here and in mazda_angle.h, no CAL_ID twice or shared with another build's
     import re
     with open(os.path.join(os.path.dirname(angle.__file__), "../../safety/modes/mazda_angle.h")) as f:
       src = f.read()
@@ -791,6 +791,7 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     self.assertEqual((build, cal_ids), (angle.V6_BUILD, angle.CAL_IDS_V6))
     self.assertEqual(len(set(cal_ids)), len(cal_ids))
     self.assertFalse(set(cal_ids) & {angle.CAL_ID_R9G, angle.CAL_ID_R9C, angle.CAL_ID_UNFROZEN})
+    self.assertFalse(set(cal_ids) & {0x205E, 0xAB6A, 0xA730, 0x7B8B, 0x0DB3})       # another public firmware's (refill_v6.sh)
     self.assertEqual(angle.FB_FAST_ADDRS[angle.V6_BUILD], 0x219)
 
   def test_gate_wrong_id_for_the_build(self):
@@ -898,7 +899,11 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
              (0x16, angle.CAL_ID_R9G), (0x16, angle.CAL_ID_R9C), *((b, c) for b in (0x13, 0x14, 0x15) for c in v6),
              (0x15, angle.CAL_ID_R9C), (0x14, angle.CAL_ID_R9G), (0x13, angle.CAL_ID_R9G), (0x15, 0xFA78),
              # 0xFA78: r9c under the 3.3 CRC; 0x16A2, 0x00C9: r9d with the superseded set_masks 0x120 and 0x130
-             (0x15, 0x16A2), (0x15, 0x00C9))
+             (0x15, 0x16A2), (0x15, 0x00C9),
+             # listed while V6's S0 images and R-S2 were: only the images released for a car are
+             (0x16, 0x6000), (0x16, 0x6111), (0x16, 0x6333),
+             # another public firmware's, on our build numbers and later ones
+             (0x14, 0x205E), (0x15, 0xAB6A), (0x16, 0xAB6A), (0x17, 0xA730), (0x18, 0x7B8B), (0x19, 0x0DB3))
     for build, cal_id in pairs:
       payload = [build, *cal_id.to_bytes(2, "big")]
       self.assertFalse(self._gate_case(lambda p=payload: (self._slow(payload=p), [self._fast() for _ in range(3)])),

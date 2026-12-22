@@ -42,10 +42,13 @@ ROM_AXIS = (20, 40, 60, 80, 100, 120, 160, 200, 240)
 ROM_VALS = {"K": (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862),
             "R": (2208, 2208, 1900, 1720, 1360, 1300, 1095, 862, 862)}       # D09 1.2 (the 200 knot 862, D11 H1)
 
-# ---- the four images (D03_tables.json "images", 2026-12-21; R-S1 and R-S2 D07's C1 and C2: stock rows to the 40 km/h
-# knot, rl6 909 counts/s at every knot), by the name angle.V6_IMAGES gives each listed CAL_ID ----
+# ---- the images' rows (D03_tables.json "images", 2026-12-21; R-S1 and R-S2 D07's C1 and C2: stock rows to the 40 km/h
+# knot, rl6 909 counts/s at every knot), by the name angle.V6_IMAGES gives each listed CAL_ID; it lists only those a car
+# may run, the others are proof fixtures ----
 # rom: the ROM table variant; d_max: the main calibration's; raise_mask: the assist sets the raised rows apply to;
 # ceil6 (u) and rl6 (rl_q10) on AXIS6
+# PLACEHOLDER: the car runs one raised image, whose row here is R-S1's until that image is final; its rows, its separate
+# fall-rate words and its CAL_ID (angle.CAL_IDS_V6) come from it. applied_slew knows one rate for rise and fall until then
 V6_ROWS = {
   "K-S0": {"rom": "K", "d_max": 1724, "raise_mask": 0x000, "ceil_floor": 862, "ceil6": (1724, 1724, 1379, 345, 345, 345),
            "rl6": (5296, 5296, 5296, 5296, 5296, 5296)},

@@ -76,10 +76,10 @@ FB_SLOW_ADDR = 0x6B3
 # continues the v12 block's, so its CAL_ID is its own (spec30 consts.cal_id_of(blob, cal53)). It adds stand-downs the EPS
 # reports as STOCK_INHIBIT (no new REASON) and names on existing pages (V53_BUILD). V6 (0x16) keeps v5.3's wire, IDs, cadence
 # and flags, adds page LIMIT on two of TRIM's sub-pages (BUILD_PAGES, for logs), and raises the EPS's torque envelope (no
-# limit here changes). It ships as one S0 image and the cal-only images
-# that raise its authority, each with its own CAL_ID: all of them are listed (CAL_IDS_V6, S0 first, with mazda_angle.h
-# MAZDA_ANGLE_CAL_IDS_V6), and V6_IMAGES names each, in the same order (the host's log-only limit telemetry reads its D03
-# rows by that name, angle_v6.py). BUILDS is the list; BUILD_ID the newest.
+# limit here changes). Each V6 image has its own CAL_ID, and only the images released for a car are listed (CAL_IDS_V6, with
+# mazda_angle.h MAZDA_ANGLE_CAL_IDS_V6): R-S1, the first raised one. The stock-authority images (K-S0, R-S0) are proof
+# fixtures and are refused; D17a: one final raised image. V6_IMAGES names each, in the same order (the host's
+# log-only limit telemetry reads its rows by that name, angle_v6.py). BUILDS is the list; BUILD_ID the newest.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
 # clears on a STANDBY, from the second the fault holds until power-off), and it owns the driver override (the hand-over
 # latch, REASON 7 / LAW_LATCHED, from stock's exit counter). A run starts only with |THETA - 0x082| within its latch
@@ -93,9 +93,10 @@ BUILDS = (0x13, 0x14, 0x15, BUILD_ID)  # v5.1, v5.2, v5.3 and V6: one layout
 CAL_ID_UNFROZEN = 0xDEAD
 CAL_ID_R9G = 0x6ADB
 CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
-CAL_IDS_V6 = (0x6000, 0x6111, 0x6222, 0x6333)
-V6_IMAGES = ("R-S0", "K-S0", "R-S1", "R-S2")
-CAL_ID = CAL_IDS_V6[0]    # the newest build's S0 image
+# PLACEHOLDER: R-S1's CAL_ID until its image is final (refill_v6.sh fills it here and in mazda_angle.h)
+CAL_IDS_V6 = (0x6222,)
+V6_IMAGES = ("R-S1",)
+CAL_ID = CAL_IDS_V6[0]    # the newest build's first image
 FIRMWARES = {(0x13, CAL_ID_R9C): "cal_target_r9c", (0x14, CAL_ID_R9C): "cal_target_r9c", (0x15, CAL_ID_R9G): "cal_target_r9g",
              **{(V6_BUILD, c): f"v6_{name}" for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)}}
 # the fast frame's ID, by build (mazda_angle.h)

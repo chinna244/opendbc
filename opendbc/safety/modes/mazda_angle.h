@@ -79,10 +79,10 @@
 #define MAZDA_ANGLE_CAL_ID      0x6ADBU
 #define MAZDA_ANGLE_CAL_ID_R9C  0xFA90U  // cal_target_r9c, calibration v12, with MAZDA_ANGLE_BUILD_V52 and _PREV
 // V6 keeps 3.3's wire, IDs, page cadence and stand-downs; only the EPS's torque envelope changes, so no limit here does.
-// It ships as one S0 image and the cal-only images that raise its authority, each with its own CAL_ID, all listed here
-// with MAZDA_ANGLE_BUILD_V6 (angle.py CAL_IDS_V6, S0 first).
+// Each of its images has its own CAL_ID; only those released for a car are listed here, with MAZDA_ANGLE_BUILD_V6
+// (angle.py CAL_IDS_V6): the first raised one. Its stock-authority images are proof fixtures and are refused.
 #define MAZDA_ANGLE_BUILD_V6    0x16U
-#define MAZDA_ANGLE_CAL_IDS_V6  {0x6000U, 0x6111U, 0x6222U, 0x6333U}
+#define MAZDA_ANGLE_CAL_IDS_V6  {0x6222U}
 
 // 0x082 checksum (byte 4) over the 15-bit angle and the counter, matched on every frame of a drive
 static bool mazda_steer_checksum_valid(const CANPacket_t *msg) {
