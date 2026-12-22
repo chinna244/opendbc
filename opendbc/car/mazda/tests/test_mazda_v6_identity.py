@@ -18,9 +18,10 @@ import textwrap
 
 import pytest
 
-from opendbc.car.mazda import angle, unasked_torque
-from opendbc.car.mazda.tests import v6_image
+from opendbc.car.mazda import angle, angle_v6, unasked_torque
+from opendbc.car.mazda.tests import test_mazda_angle as helpers, v6_image
 from opendbc.car.mazda.tests.conftest import FREEZE
+from opendbc.car.mazda.values import V6_EPS_FW
 
 OTHERS = {angle.CAL_ID_R9G, angle.CAL_ID_R9C, angle.CAL_ID_UNFROZEN}
 
@@ -67,6 +68,28 @@ def released(monkeypatch):
 
 def test_the_image_itself_passes(released):
   assert v6_image.identity_problems(released) == []
+
+
+def test_a_real_image_is_known_once_its_number_is_listed(monkeypatch):
+  """The newest trial image (EPS_V6_CARLIKE) by what it sends, its build and CAL_ID: refused as shipped, V6 with its own limits once listed."""
+  path = os.environ.get("EPS_V6_CARLIKE", "")
+  if not os.path.exists(path):
+    pytest.skip("EPS_V6_CARLIKE does not name a trial image")
+  with open(path, "rb") as f:
+    img = f.read()
+  assert "KSD5{0}3210X{0}{1}{0}00".format(chr(img[0x37ED7]), chr(img[0x37F17])).encode() in V6_EPS_FW
+  cal_id = struct.unpack_from(">i", img, v6_image.CAL_ID_AT)[0]
+  real, ident = helpers.slow, [angle.V6_BUILD, *cal_id.to_bytes(2, "big")]
+  monkeypatch.setattr(helpers, "slow", lambda *a, **kw: real(*a, **(kw if len(a) > 1 or "payload" in kw else {**kw, "payload": ident})))     # its IDENT page
+  if cal_id not in angle.CAL_IDS_V6:
+    fb = helpers._ready_fb(build=angle.V6_BUILD)
+    assert fb.cal_bad and not fb.ready and fb.cause == angle.Cause.CAL_UNKNOWN
+  pair, name = (angle.V6_BUILD, cal_id), angle.V6_IMAGES[0]
+  monkeypatch.setattr(angle, "CAL_IDS_V6", (cal_id,))
+  monkeypatch.setitem(angle.FIRMWARES, pair, f"v6_{name}")
+  monkeypatch.setitem(angle.V6_CLAMP, pair, angle.CLAMP_ROWS[name])
+  fb = helpers._ready_fb(build=angle.V6_BUILD)
+  assert fb.ready and fb.firmware == pair and angle_v6.image_of(fb.firmware) == name and v6_image.problems(img, name) == []
 
 
 @pytest.mark.parametrize("img,why", [
