@@ -25,7 +25,7 @@ ALERT_SPEED = CarControllerParams.ANGLE_UNAVAILABLE_ALERT_MIN_SPEED
 
 @pytest.fixture
 def item_i_on(monkeypatch):
-  monkeypatch.setitem(angle.V53_ITEM_I, PAIR, True)
+  monkeypatch.setattr(angle, "V6_ITEM_I", True)
 
 
 def meas_page(c, sel, hi, lo, flags=0, learn=False):
@@ -386,16 +386,22 @@ class TestAuthLost:
   def test_constants_and_the_release_pair(self):
     # owner (2026-12-20): V5.3 ships with item I off; the host knows it from the IDENT page's pair (CAL_ID covers v53_en)
     assert angle.AUTH_WAIT_S == 0.5
-    assert angle.V53_ITEM_I[PAIR] is False
-    assert all(pair in angle.V53_ITEM_I for pair in angle.FIRMWARES if pair[0] >= angle.V53_BUILD)
+    # V5.3's word is V5.3's alone: V6 stands on its own, since its code has no item I
+    assert angle.V53_ITEM_I == {(angle.V53_BUILD, angle.CAL_ID_R9G): False} and angle.V6_ITEM_I is False
 
   def test_item_i_from_the_pair(self, monkeypatch):
-    fb = _ready_fb()
-    assert fb.firmware == PAIR and not fb.item_i
-    monkeypatch.setitem(angle.V53_ITEM_I, PAIR, True)
+    fb, v6, v53 = _ready_fb(), PAIR, (angle.V53_BUILD, angle.CAL_ID_R9G)
+    assert fb.firmware == v6 and not fb.item_i
+    fb.firmware = v53
+    assert not fb.item_i
+    monkeypatch.setitem(angle.V53_ITEM_I, v53, True)
     assert fb.item_i
-    monkeypatch.delitem(angle.V53_ITEM_I, PAIR)
+    monkeypatch.delitem(angle.V53_ITEM_I, v53)
     assert fb.item_i   # a V5.3 pair not on the list: item I on (the spec's H4 as written)
+    fb.firmware = v6   # and none of it says anything about V6, nor V6's about a later build
+    assert not fb.item_i
+    fb.firmware = (angle.V6_BUILD + 1, angle.CAL_ID)
+    assert fb.item_i
     assert AngleFeedback().item_i
 
   def test_held_is_a_fault_at_once_at_any_speed(self, item_i_on):
@@ -541,7 +547,7 @@ class TestItemIOffIgnoresItsBits:
 
   @pytest.mark.parametrize("drive", ["stop", "exit"])
   def test_item_i_off_every_record_unchanged(self, drive):
-    assert angle.V53_ITEM_I[PAIR] is False
+    assert angle.V6_ITEM_I is False
     control = self._recs(drive)
     assert any(r["mode"] == D for r in control) and any(not r["eps_armed"] for r in control)
     for flips in (("trim",), ("speed",), ("trim", "speed")):

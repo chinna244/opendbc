@@ -15,6 +15,10 @@ UNASKED_TORQUE_OFF = 20
 # From the last frame that asked. The longest healthy fade is 0.83 s, from full torque at 5 to 20 km/h with openpilot's STANDBY and no camera
 # frame; after CANCEL it is under 0.2 s
 UNASKED_TORQUE_S = 0.9
+# V6's own end of steering lets its torque fall more slowly: the most that is healthy at each moment after it, as ((s, counts), ...), without a
+# hand on the wheel, with one, and with CANCEL pressed in the fall. None: curve missing. Until it is here a healthy fall of over 0.9 s would be
+# told as a fault, so no V6 is released without it (test_mazda_v6_identity.py)
+V6_END_FALL: dict[str, tuple[tuple[float, float], ...]] | None = None
 UNASKED_TORQUE_FRAMES = 3          # of 0x241 in a row (12 ms each), to begin and to end
 LKAS_EFFECTIVE_MAX = 1300          # the EPS clamps to 1724 units, 1244 counts: more is an empty frame (raw 0 reads -2048), not a torque
 STREAM_GAP_S = 0.1                 # 0x241 away for this long: whatever asked in between was not seen, the wait starts over

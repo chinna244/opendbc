@@ -79,8 +79,8 @@ def speed_page(c, held=False, kph=0.):
 
 @pytest.fixture
 def item_i_on(monkeypatch):
-  """The listed V5.3 pair's calibration with item I on (the release has it off: angle.V53_ITEM_I)."""
-  monkeypatch.setitem(angle.V53_ITEM_I, (angle.BUILD_ID, angle.CAL_ID), True)
+  """Item I on for the build these tests run (V5.3's release has it off, V6 has none)."""
+  monkeypatch.setattr(angle, "V6_ITEM_I", True)
 
 
 def inhibit(fb, c, page):
@@ -188,7 +188,7 @@ class TestStandDown:
   def test_auth_lost_on_an_armed_frame_is_a_log(self, on, monkeypatch):
     # revision 3.3 H4 / Q10: AUTH_LOST counts only on a 0x6B2 with ARMED 0, item I on or off: a TRIM page up to 96 ms old never
     # holds DRIVE off an EPS that has re-armed. DRIVE proceeds; the flag is one log line
-    monkeypatch.setitem(angle.V53_ITEM_I, (angle.BUILD_ID, angle.CAL_ID), on)
+    monkeypatch.setattr(angle, "V6_ITEM_I", on)
     logs = []
     monkeypatch.setattr(angle.carlog, "warning", lambda x: logs.append(x))
     r = Run()
@@ -333,7 +333,7 @@ class V53EpsCar(AngleEpsCar):
     self.v53f = 0
     self.set_id = 5
     self.report = True
-    self.item_i = angle.V53_ITEM_I.get((angle.BUILD_ID, angle.CAL_ID), True)
+    self.item_i = angle.V6_ITEM_I
     self.held = False
     self.auth_was = False
 

@@ -10,6 +10,8 @@ lists an image, so a host with another axis or row never does.
 
   python -m opendbc.car.mazda.tests.v6_image IMAGE.bin R-S1
 """
+import hashlib
+import json
 import struct
 import sys
 
@@ -19,6 +21,8 @@ SIZE = 0x60000
 CAL_AREA = (0x40000, 0x5FF80)                      # the cave and the calibrations
 ROM_AXES, ROM_TABLES = (0x5665A, 0x1D11A), (0x5666C, 0x1D12C)       # the application's and the monitor's
 CAL6, CAL6_MAGIC = (0x57BA0, 0x57BE8), b"C60C"          # D19's layout, 72 B; before it 0x57B00, 64 B
+CAL_ID_AT = 0x4F018                                 # the main calibration's cal_id, s32
+CAL53_AT, CAL53_MAGIC = 0x5BFE4, b"C53C"            # its second block, V6's place: magic, then v53_en (bit 0: item I)
 SPEED_MAX_RAW = 600
 CLAMP_AT = 0x4F1E4                                  # the main calibration's clamp_row (0x4F00C + 0x1D8), u16 x 601
 AHEAD_RAW = 4                                       # D22's ruled look-ahead, 2.0 km/h: written here again, not taken from angle.py
@@ -76,6 +80,35 @@ def problems(img: bytes, name: str) -> list[str]:
     if (got := (struct.unpack_from(">9h", img, a), struct.unpack_from(">9h", img, t))) != (tuple(axis), tuple(vals)):
       out.append(f"ROM table at {a:#x} and {t:#x}: the image has {got}, this side {(axis, vals)}")
   return out + cap_problems(img, name)
+
+
+def identity_problems(img: bytes) -> list[str]:
+  """Whether an image is the one this side means by its CAL_ID, by its bytes: the CAL_ID the EPS will send, the image's sha256
+  (angle.V6_IMAGE_SHA256), and that its calibration does not ask for item I, which V6 has not (angle.V6_ITEM_I)."""
+  cal_id, sha = struct.unpack_from(">i", img, CAL_ID_AT)[0], hashlib.sha256(img).hexdigest()
+  out = []
+  if cal_id == angle.CAL_ID_V6_PLACEHOLDER:
+    out.append(f"CAL_ID {cal_id:#06x} is the placeholder's")
+  if cal_id not in angle.CAL_IDS_V6:
+    out.append(f"CAL_ID {cal_id:#06x} is not listed")
+  if angle.V6_IMAGE_SHA256.get(cal_id) != sha:
+    out.append(f"image {sha[:12]} is not the one meant by CAL_ID {cal_id:#06x} ({(angle.V6_IMAGE_SHA256.get(cal_id) or 'none')[:12]})")
+  if img[CAL53_AT:CAL53_AT + 4] != CAL53_MAGIC or img[CAL53_AT + 5] & 1:
+    out.append("the calibration's second block is not there, or asks for item I")
+  return out
+
+
+def register_problems(path: str) -> list[str]:
+  """Every V6 image ever built (the builder's v6_image_register.jsonl): behind each listed CAL_ID there is one, and it is ours. A mutant
+  of the proof has the release's calibration on purpose and is never for a car."""
+  with open(path) as f:
+    built = [json.loads(line) for line in f if line.strip()]
+  out = []
+  for cal_id in angle.CAL_IDS_V6:
+    got = {r["image_sha256"] for r in built if (r["build"], r["cal_id"]) == (angle.V6_BUILD, cal_id) and r["kind"] != "MUTANT"}
+    if got != {angle.V6_IMAGE_SHA256.get(cal_id)}:
+      out.append(f"CAL_ID {cal_id:#06x}: the register has {sorted(s[:12] for s in got)}, this side means {(angle.V6_IMAGE_SHA256.get(cal_id) or 'none')[:12]}")
+  return out
 
 
 def main(argv) -> int:

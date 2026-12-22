@@ -78,8 +78,10 @@ FB_SLOW_ADDR = 0x6B3
 # continues the v12 block's, so its CAL_ID is its own (spec30 consts.cal_id_of(blob, cal53)). It adds stand-downs the EPS
 # reports as STOCK_INHIBIT (no new REASON) and names on existing pages (V53_BUILD). V6 (0x16) keeps v5.3's wire, IDs, cadence
 # and flags, adds page LIMIT on two of TRIM's sub-pages (BUILD_PAGES, for logs), and raises the EPS's torque envelope (no
-# limit here changes). Each V6 image has its own CAL_ID, and only the images released for a car are listed (CAL_IDS_V6, with
-# mazda_angle.h MAZDA_ANGLE_CAL_IDS_V6): R-S1, the first raised one. The stock-authority images (K-S0, R-S0) are proof
+# limit here changes). Only the image for a car is listed (CAL_IDS_V6, with mazda_angle.h MAZDA_ANGLE_CAL_IDS_V6): R-S1, the
+# first raised one; until it exists, a placeholder. Its CAL_ID has to be its own: CAL_ID is a checksum of the calibration alone,
+# so the same calibration under other code or another ROM torque table looks the same from here. The builder's register refuses a
+# second image of a pair, and V6_IMAGE_SHA256 says which image is meant. The stock-authority images (K-S0, R-S0) are proof
 # fixtures and are refused; D17a: one final raised image. V6_IMAGES names each, in the same order (the host's
 # log-only limit telemetry reads its rows by that name, angle_v6.py). BUILDS is the list; BUILD_ID the newest.
 # The EPS checks itself: its tracking self-check ends steering with REASON 15 TRACK_FAULT (the first trip of a power cycle
@@ -96,8 +98,12 @@ CAL_ID_UNFROZEN = 0xDEAD
 CAL_ID_R9G = 0x6ADB
 CAL_ID_R9C = 0xFA90       # cal_target_r9c as calibration v12, v5.1's and v5.2's
 # PLACEHOLDER: R-S1's CAL_ID until its image is final (refill_v6.sh fills it here and in mazda_angle.h)
-CAL_IDS_V6 = (0x6222,)
+CAL_ID_V6_PLACEHOLDER = 0x6222
+CAL_IDS_V6 = (CAL_ID_V6_PLACEHOLDER,)
 V6_IMAGES = ("R-S1",)
+# the one image each listed CAL_ID stands for, by its sha256; empty while the CAL_ID is the placeholder. Nothing here can see the image:
+# the kit pins the same sha (eps_flash session.V6_RESULT_SHA256), and the tests hold image, CAL_ID and pin together (test_mazda_v6_identity.py)
+V6_IMAGE_SHA256: dict[int, str] = {}
 CAL_ID = CAL_IDS_V6[0]    # the newest build's first image
 CLAMP_ROW_LEN = 601       # raw 0.5 km/h, 0 to 300 km/h
 V6_CLAMP = {(V6_BUILD, c): CLAMP_ROWS[name] for c, name in zip(CAL_IDS_V6, V6_IMAGES, strict=True)
@@ -426,8 +432,9 @@ V53_STICKY_PAGES = 10
 # cal53 and its v53_en included, so a listed pair pins it. Owner (2026-12-20): V5.3 ships with item I off, the flags kept on
 # the wire as a log (LATCH_IMPL_SPEC 3.7). With it off the EPS stays armed through an authority loss, as V5.2 does, and the host
 # neither alerts nor waits on AUTH_LOST: logged only (mazdaAngleEpsFlags). A V5.3 pair missing here counts as item I on.
-# V6's images as r9g.
-V53_ITEM_I = {(V53_BUILD, CAL_ID_R9G): False, **{(V6_BUILD, c): False for c in CAL_IDS_V6}}
+V53_ITEM_I = {(V53_BUILD, CAL_ID_R9G): False}
+# V6 has no item I: it was taken out of the code (cave53.c stage_v53, 2026-12-22), whatever the calibration bit says. True only in tests
+V6_ITEM_I = False
 # Item I on, a loss the EPS did not see while armed or steering (SPEED page bit 20 AUTH_HELD clear: an i-stop at a standstill,
 # a loss after a driver override) waits silently this long while the stream is expected before it is a fault; a loss with
 # AUTH_HELD is one at once (revision 3.3 H4)
@@ -447,9 +454,10 @@ MEAS_SAS_INVALID = -128   # the lag sample's value when the SAS was invalid on t
 # decoded (set_id), byte 5 min(env_k >> 2, 255) (the envelope's taper gain: 0 off, 273 at its narrowest zone, else 16 to 512;
 # read back as byte 5 << 2), byte 6: RAISED (the raised tables apply), C6_OK (the cal6 block scrubbed clean), ZONE (the
 # envelope tapered outward output), TWIN (the slew monitor's twin refused a slot past the envelope), REL_X bits 5:4 (the
-# release tier), RATE (|motor_w| above 1.5 x rate_row + 5 deg/s on the page's own tick). ZONE and TWIN stand for the time
+# release tier), RATE (|motor_w| above 1.5 x rate_row + 5 deg/s on the page's own tick), HAND_LIMIT (after the driver has overruled it
+# the EPS keeps to stock's limit until the wheel is back at the target, while RAISED stays set). ZONE and TWIN stand for the time
 # since the last LIMIT page. Logs only (angle_v6.LimitWatch): nothing on this side acts on the page.
-V6_RAISED, V6_C6_OK, V6_ZONE, V6_TWIN, V6_RATE = 0x01, 0x02, 0x04, 0x08, 0x40
+V6_RAISED, V6_C6_OK, V6_ZONE, V6_TWIN, V6_RATE, V6_HAND_LIMIT = 0x01, 0x02, 0x04, 0x08, 0x40, 0x80
 V6_REL_X_SHIFT = 4
 # V6: a TRACK_FAULT (the EPS ended steering on its own tracking check) counts as LAW_SUSPECT does, because it can come before a
 # SPEED page has carried that bit: no steering until the car is restarted. False: as on v5.3, it comes back by itself
@@ -607,7 +615,8 @@ def decode_slow(dat: bytes | bytearray, build: int | None = None) -> dict:
     if build is not None and build >= V6_BUILD:
       f = dat[6]
       d.update(set_id=dat[4], env_k=dat[5] << 2, limit_flags=f, raised=bool(f & V6_RAISED), c6_ok=bool(f & V6_C6_OK),
-               zone=bool(f & V6_ZONE), twin=bool(f & V6_TWIN), rel_x=(f >> V6_REL_X_SHIFT) & 3, rate=bool(f & V6_RATE))
+               zone=bool(f & V6_ZONE), twin=bool(f & V6_TWIN), rel_x=(f >> V6_REL_X_SHIFT) & 3, rate=bool(f & V6_RATE),
+               hand_limit=bool(f & V6_HAND_LIMIT))
   return d
 
 
@@ -961,7 +970,9 @@ class AngleFeedback:
 
   @property
   def item_i(self) -> bool:
-    """The EPS's calibration has item I on (V53_ITEM_I, by the pair its IDENT page named): AUTH_LOST hands back."""
+    """The EPS has item I on (V53_ITEM_I, by the pair its IDENT page named; V6_ITEM_I for V6): AUTH_LOST hands back."""
+    if self.firmware is not None and self.firmware[0] == V6_BUILD:
+      return V6_ITEM_I
     return V53_ITEM_I.get(self.firmware, True) if self.firmware is not None else True
 
   @property

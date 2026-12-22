@@ -40,7 +40,8 @@ def test_the_listed_image():
   if not os.path.exists(path):
     pytest.skip("EPS_V6_IMAGE_BIN does not name the V6 image")
   with open(path, "rb") as f:
-    assert v6_image.problems(f.read(), NAME) == []
+    img = f.read()
+  assert v6_image.identity_problems(img) == [] and v6_image.problems(img, NAME) == []
 
 
 def test_equal_tables_pass():

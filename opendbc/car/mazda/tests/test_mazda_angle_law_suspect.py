@@ -14,8 +14,9 @@ from opendbc.car.mazda import angle, angle_v6
 from opendbc.car.mazda.angle import AngleFeedback, Page, Reason
 from opendbc.car.mazda.angle_v6 import LawWarning, LawWatch
 from opendbc.car.mazda.tests.test_mazda_angle import _feed, _ready_fb, fast, slow, speed_payload
-from opendbc.car.mazda.tests.test_mazda_angle_stack import _sine, phase, run
+from opendbc.car.mazda.tests.test_mazda_angle_stack import ThinEpsCar, _sine, phase, run
 from opendbc.car.mazda.tests.test_mazda_angle_v6 import V6EpsCar
+from opendbc.safety.tests.libsafety import libsafety_py
 
 SUSPECT = 0x20                    # byte 4 of the frame
 
@@ -216,3 +217,62 @@ class TestSteeringGoesOn:
     r = phase(self.stop_and_go(None, fault=True), "engaged")
     assert r[149]["mode"] == angle.MODE_DRIVE and not any(x["mode"] == angle.MODE_DRIVE for x in r[165:200])
     assert any(x["mode"] == angle.MODE_DRIVE for x in r[330:380]) is not counts     # v5.3: back after about a second
+
+
+class Listens:
+  """What reaches the EPS, frame by frame, from openpilot and from the camera."""
+
+  def __init__(self):
+    super().__init__()
+    self.got = []
+
+  def react(self, sends, allowed):
+    ours = [dat for (addr, dat, bus), ok in zip(sends, allowed, strict=True) if addr == 0x243 and bus == 0 and ok]
+    self.got.append((ours, libsafety_py.libsafety.safety_fwd_hook(2, 0x243)))
+    super().react(sends, allowed)
+
+
+class FallingEpsCar(Listens, SuspectEpsCar):
+  pass
+
+
+class FallingV53Car(Listens, ThinEpsCar):
+  pass
+
+
+class TestNothingBringsTorqueBack:
+  """From V6's own end (reason 15) on, longer than any healthy fall of its torque: openpilot sends STANDBY without a request in every frame, and
+  the panda lets no frame of the camera through. So nothing on the bus asks the EPS for torque while it lets go."""
+  FALL = 250            # car_specific.ANGLE_EPS_ENDED_FRAMES, after which openpilot ends lateral
+
+  @staticmethod
+  def fall(v, desired, hand, cleared_after, v53=False):
+    sim = FallingV53Car().as_v53() if v53 else FallingEpsCar()
+
+    def setup(s, i):
+      s.state["driver_torque"] = hand if i >= 280 else 0
+      if i == 300:
+        s.fault, s.reason = True, Reason.TRACK_FAULT
+      elif i == 300 + cleared_after:
+        s.fault = False
+    recs = run([("idle", 50, False, lambda i: 0., None), ("engaged", 700, True, desired, setup)], v=v, sim=sim, controlsd=True)
+    n = 350
+    assert recs[n - 1]["mode"] == angle.MODE_DRIVE
+    first = next(i for i in range(n, n + 8) if recs[i]["mode"] == angle.MODE_STANDBY)          # the EPS's word has to reach openpilot
+    return recs, sim.got, first
+
+  @pytest.mark.parametrize("v", [12., 33.])
+  @pytest.mark.parametrize("desired", [lambda i: 5., lambda i: 5. if i < 320 else -5., lambda i: 0. if i > 300 else 5.])
+  @pytest.mark.parametrize("hand", [0, 40])
+  @pytest.mark.parametrize("cleared_after", [3, 120])
+  def test_v6(self, v, desired, hand, cleared_after):
+    recs, got, first = self.fall(v, desired, hand, cleared_after)
+    for r, (ours, camera) in list(zip(recs, got, strict=True))[first:first + self.FALL + 50]:
+      assert camera == -1 and len(ours) == 1
+      f = angle.decode_m1(ours[0])
+      assert f["marker"] == angle.MARKER and f["mode"] == angle.MODE_STANDBY and f["req"] == angle.REQ_ZERO, r["i"]
+
+  def test_v53_does_come_back(self):
+    # so the check can fail: V5.3 steers again about a second later, as it always has
+    recs, _, first = self.fall(20., lambda i: 5., 0, 3, v53=True)
+    assert any(r["mode"] == angle.MODE_DRIVE for r in recs[first:first + self.FALL])

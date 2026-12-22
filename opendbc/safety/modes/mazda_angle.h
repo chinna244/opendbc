@@ -65,7 +65,8 @@
 #define MAZDA_ANGLE_REASON_CAL_INVALID 10U
 
 // The EPS firmware DRIVE is allowed with, as the (BUILD, CAL_ID) pairs from the IDENT page (car/mazda/angle.py
-// FIRMWARES, checked by test). CAL_ID is the calibration block's CRC, so the pair pins the code and the tune; any other
+// FIRMWARES, checked by test). CAL_ID is the calibration block's CRC: the pair pins the tune, and the code only as far as
+// each image that is built has a CAL_ID of its own (the builder's register sees to it); any other
 // build, block or pairing is refused. 0x15 (revision 3.3) with cal_target_r9g; 0x14 (revision 3.2) and 0x13 (revision 3.1)
 // with cal_target_r9c while cars move to it (3.2 moves the fast feedback frame's ID and adds the THETA trim page; 3.3 adds
 // stand-downs it reports as a stock inhibit with ARMED 0, and its calibration gains a second block that its CAL_ID covers;
@@ -79,7 +80,7 @@
 #define MAZDA_ANGLE_CAL_ID      0x6ADBU
 #define MAZDA_ANGLE_CAL_ID_R9C  0xFA90U  // cal_target_r9c, calibration v12, with MAZDA_ANGLE_BUILD_V52 and _PREV
 // V6 keeps 3.3's wire, IDs, page cadence and stand-downs; only the EPS's torque envelope changes, so no limit here does.
-// Each of its images has its own CAL_ID; only those released for a car are listed here, with MAZDA_ANGLE_BUILD_V6
+// Each of its images has its own CAL_ID; only the one for a car is listed here, with MAZDA_ANGLE_BUILD_V6
 // (angle.py CAL_IDS_V6): the first raised one. Its stock-authority images are proof fixtures and are refused.
 #define MAZDA_ANGLE_BUILD_V6    0x16U
 #define MAZDA_ANGLE_CAL_IDS_V6  {0x6222U}

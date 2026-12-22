@@ -55,7 +55,7 @@ def _ranges(vs):
     else:
       out.append([v, v])
   return out
-LIMIT_KEYS = {"set_id", "env_k", "limit_flags", "raised", "c6_ok", "zone", "twin", "rel_x", "rate"}
+LIMIT_KEYS = {"set_id", "env_k", "limit_flags", "raised", "c6_ok", "zone", "twin", "rel_x", "rate", "hand_limit"}
 
 
 def _s12(x):
@@ -134,13 +134,12 @@ def k_s0_listed(monkeypatch):
   monkeypatch.setattr(angle, "CAL_IDS_V6", (*angle.CAL_IDS_V6, cal_id))
   monkeypatch.setattr(angle, "V6_IMAGES", (*angle.V6_IMAGES, "K-S0"))
   monkeypatch.setitem(angle.FIRMWARES, (angle.V6_BUILD, cal_id), "v6_K-S0")
-  monkeypatch.setitem(angle.V53_ITEM_I, (angle.V6_BUILD, cal_id), False)
   monkeypatch.setitem(angle.V6_CLAMP, (angle.V6_BUILD, cal_id), next(iter(angle.V6_CLAMP.values())))   # an image without its row never steers
 
 
-def limit_payload(set_id=5, env_k=512, raised=True, c6_ok=True, zone=False, twin=False, rel_x=0, rate=False):
+def limit_payload(set_id=5, env_k=512, raised=True, c6_ok=True, zone=False, twin=False, rel_x=0, rate=False, hand_limit=False):
   """Page LIMIT's bytes 4-6 as V6-T1 builds them (spec30 angle_ref_mazda.limit_page, cave53.c frame_slow_v53)."""
-  b6 = int(raised) | int(c6_ok) << 1 | int(zone) << 2 | int(twin) << 3 | (rel_x & 3) << 4 | int(rate) << 6
+  b6 = int(raised) | int(c6_ok) << 1 | int(zone) << 2 | int(twin) << 3 | (rel_x & 3) << 4 | int(rate) << 6 | int(hand_limit) << 7
   return [set_id & 0xFF, min(env_k >> 2, 255), b6]
 
 
@@ -200,16 +199,16 @@ class TestDecode:
   def test_limit_page_fields(self):
     for set_id in (0, 1, 5, 8, 10, 15, 255):
       for env_k in (0, 16, 32, 64, 128, 256, 273, 512):
-        for b6 in range(128):
+        for b6 in range(256):
           kw = {"raised": bool(b6 & 1), "c6_ok": bool(b6 & 2), "zone": bool(b6 & 4), "twin": bool(b6 & 8),
-                "rel_x": (b6 >> 4) & 3, "rate": bool(b6 & 64)}
+                "rel_x": (b6 >> 4) & 3, "rate": bool(b6 & 64), "hand_limit": bool(b6 & 128)}
           d = angle.decode_slow(limit_frame(5, set_id=set_id, env_k=env_k, **kw), 0x16)
           assert (d["page"], d["set_id"], d["env_k"], d["limit_flags"]) == (Page.LIMIT, set_id, (env_k >> 2) << 2, b6)
           assert {k: d[k] for k in kw} == kw
-    # 273 (the narrowest zone) reads back as 272; bit 7 is reserved and only kept in limit_flags
+    # 273 (the narrowest zone) reads back as 272; bit 7 (stock's limit after a hand) stands beside RAISED and changes no other
     assert angle.decode_slow(limit_frame(5, env_k=273), 0x16)["env_k"] == 272
     d = angle.decode_slow(slow(5, Page.LIMIT, payload=[5, 128, 0x80]), 0x16)
-    assert d["limit_flags"] == 0x80 and not any(d[k] for k in ("raised", "c6_ok", "zone", "twin", "rate")) and d["rel_x"] == 0
+    assert d["limit_flags"] == 0x80 and d["hand_limit"] and not any(d[k] for k in ("raised", "c6_ok", "zone", "twin", "rate")) and d["rel_x"] == 0
 
   def test_limit_page_keeps_the_frame_header(self):
     # the TRIM-id frame's byte 1 flags and the slot stay (the page id alone changes)
