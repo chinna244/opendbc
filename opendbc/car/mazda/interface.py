@@ -7,8 +7,9 @@ from opendbc.car.mazda.carcontroller import CarController
 from opendbc.car.mazda.carstate import CarState
 from opendbc.car.mazda.mazdacan import crz_info_accel
 from opendbc.car.mazda.radar_interface import RadarInterface
+from opendbc.car.mazda.unasked_torque import camera_asks
 from opendbc.car.mazda.angle import ANGLE_DRIVE_MODEL, ANGLE_MODEL_BODIES, ANGLE_MODEL_PLATFORM, \
-                                    FB_ADDRS, LKAS_ADDR, MARKER, decode_m1
+                                    FB_ADDRS, LKAS_ADDR, MARKER, MODE_DRIVE, decode_m1
 from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, STEER_ACTUATOR_DELAY as ANGLE_STEER_ACTUATOR_DELAY, \
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
 from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, LKAS_LIMITS, TORQUE_TUNES, CAR, CarControllerParams, MazdaFlags, \
@@ -144,7 +145,7 @@ class CarInterface(CarInterfaceBase):
     raw, received = self.CS.cam_laneinfo_raw, False
     race_accels = []
     angle_fb = self.CS.angle_fb if self.CS.angle_eps else None
-    own = 0
+    own, asked = 0, False
     for _t, frames in can_packets:
       if angle_fb is not None:
         # the newest CAN batch time: the clock AngleFeedback ages the telemetry on
@@ -160,10 +161,18 @@ class CarInterface(CarInterfaceBase):
         elif angle_fb is not None and src == 0 and addr in FB_ADDRS:
           angle_fb.add_frame(addr, bytes(dat), _t)
         # openpilot's own M1 frames the panda sent (returned, src 128): openpilot owns 0x243 (carstate's no-DRIVE fault)
-        elif angle_fb is not None and src == 128 and addr == LKAS_ADDR and len(dat) == 8 and decode_m1(dat)["marker"] == MARKER:
-          own += 1
+        # and the camera's that it forwarded, returned the same way. Src 0 while the panda's relay is still closed (before it is in the
+        # car's mode): the camera is on the EPS's own bus then
+        elif angle_fb is not None and src in (0, 128) and addr == LKAS_ADDR and len(dat) == 8:
+          m1 = decode_m1(dat)
+          if m1["marker"] == MARKER and src == 128:
+            own += 1
+            asked = asked or m1["mode"] == MODE_DRIVE
+          else:
+            asked = asked or camera_asks(dat)
     self.CS.race_frames_this_update = race_accels
     self.CS.cam_laneinfo_raw = raw
     self.CS.angle_own_frames = own
+    self.CS.angle_asked = asked
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
     return super().update(can_packets)

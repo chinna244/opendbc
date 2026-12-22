@@ -3,11 +3,13 @@ from collections import deque
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
+from opendbc.car.carlog import carlog
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.mazda.angle import MARKER, MODE_DRIVE, SELF_CLEARING_CAUSES, AngleFeedback, Cause, HandsOn
 from opendbc.car.mazda.angle_v6 import LawWarning, LawWatch, LimitWatch
 from opendbc.car.mazda.coast import CoastModel
 from opendbc.car.mazda.radar_session import RadarSessionManager
+from opendbc.car.mazda.unasked_torque import UnaskedTorque
 from opendbc.car.mazda.values import DBC, GAS_PRESSED_HOLD, GAS_PRESSED_ON, LKAS_LIMITS, CarControllerParams, MazdaFlags, radar_race, \
   radar_teardown
 from opendbc.sunnypilot.car.mazda.carstate_ext import CarStateExt
@@ -179,6 +181,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.angle_watch = LimitWatch()   # V6's log-only checks (angle_v6.py): nothing here reads it
     self.angle_law = LawWatch()       # V6: how the driver is told of a suspect steering law
     self.angle_law_warning = LawWarning.OFF
+    self.unasked_torque = UnaskedTorque()   # the EPS steering on its own, openpilot engaged or not
+    self.angle_asked = False                # a 0x243 that asks for torque reached the EPS in the latest CAN batch (interface)
     self.angle_hands_on = HandsOn()
     self.angle_drive_rejected = 0
     self.angle_unavailable_frames = 0
@@ -449,6 +453,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.sas_deg = ret.steeringAngleDeg
       self.angle_fb.update(speed_kph=self.eps_speed * CV.MS_TO_KPH)
       self.angle_at_limit = self.angle_fb.at_limit
+      self.unasked_torque.update(self.angle_fb.now_ns, self.angle_asked, cp.vl_all["STEER_RATE"]["LKAS_EFFECTIVE"])
+      if self.unasked_torque.seen and not self.angle_fb.unasked_torque:
+        carlog.error({"event": "mazdaAngleEpsUnaskedTorque", "counts": self.lkas_effective, "v_ego": ret.vEgoRaw})
+      self.angle_fb.unasked_torque = self.unasked_torque.seen
       self.angle_law_warning = self.angle_law.update(self.angle_fb.law_suspect or self.angle_fb.law_fault, ret.steeringTorque, ret.steeringAngleDeg)
       self.angle_fb.offset_check(self.sas_deg)
       self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on,

@@ -712,6 +712,7 @@ class AngleFeedback:
     # process (ignition) clears them
     self.law_suspect = False
     self.law_fault = False
+    self.unasked_torque = False   # the EPS gave torque that nobody asked for (carstate, unasked_torque.py): no DRIVE for the rest of the drive
     # carstate's word that the EPS should be talking: openpilot's frames reach it and the stock gate is open
     # (set_stream_expected); the telemetry timeout counts only then, from expect_since_ns at the earliest
     self.stream_expected = False
@@ -1368,7 +1369,7 @@ class AngleSender:
         self.cause = (Cause.PANDA_REFUSED if drive_rejected else Cause.TARGET_CLAMP if clamped else
                       Cause.NOT_RUNNING if self.not_running else fb.cause)
     elif (lat_active and fb.ready and fb.reason == Reason.NO_REQUEST and self.standby_frames >= STANDBY_HOLD_FRAMES
-          and not drive_rejected and not clamp_hold and not self.law_off
+          and not drive_rejected and not clamp_hold and not self.law_off and not fb.unasked_torque
           and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.target_cap_deg(v_ego_raw) or 0.)):
       # Engage from the wheel: the first DRIVE target is exactly the last STANDBY target, which the EPS took as its last
       # accepted target and the panda holds as its last angle; the limits move it to the plan from there.

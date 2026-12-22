@@ -554,12 +554,12 @@ class TestAngleStack:
     effective = 4 * round(share * ceiling / 4)   # LKAS_EFFECTIVE's resolution
 
     def eps(sim, i):
-      sim.eps_effective = effective
+      sim.eps_effective = effective if sim.drive else 0.   # torque before anyone asks is a fault (unasked_torque.py)
     recs = run([("idle", 100, False, lambda i: 0., eps), ("engaged", 300, True, lambda i: 0., eps)], v=v)
     rail = float(np.interp(v, *get_steer_rail_schedule(stack_interface(CAR.MAZDA_CX5_2022, car_fw=eps_fw(ANGLE_FW)).CP)))
     drive = [r for r in recs if r["mode"] == angle.MODE_DRIVE]
     assert len(drive) > 100
-    assert all(r["torque"] / rail == pytest.approx(effective / ceiling, abs=0.01) for r in drive)
+    assert all(r["torque"] / rail == pytest.approx(effective / ceiling, abs=0.01) for r in drive[3:])      # the EPS answers the first of them
     assert all(r["torque"] == 0. for r in recs if r["mode"] == angle.MODE_STANDBY)
 
 
