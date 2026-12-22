@@ -5,7 +5,7 @@ from opendbc.car import Bus, DT_CTRL, create_button_events, structs, uds
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 from opendbc.car.mazda.angle import MARKER, MODE_DRIVE, SELF_CLEARING_CAUSES, AngleFeedback, Cause, HandsOn
-from opendbc.car.mazda.angle_v6 import LimitWatch
+from opendbc.car.mazda.angle_v6 import LawWarning, LawWatch, LimitWatch
 from opendbc.car.mazda.coast import CoastModel
 from opendbc.car.mazda.radar_session import RadarSessionManager
 from opendbc.car.mazda.values import DBC, GAS_PRESSED_HOLD, GAS_PRESSED_ON, LKAS_LIMITS, CarControllerParams, MazdaFlags, radar_race, \
@@ -177,6 +177,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.angle_eps = bool(CP.flags & MazdaFlags.ANGLE_EPS)
     self.angle_fb = AngleFeedback()
     self.angle_watch = LimitWatch()   # V6's log-only checks (angle_v6.py): nothing here reads it
+    self.angle_law = LawWatch()       # V6: how the driver is told of a suspect steering law
+    self.angle_law_warning = LawWarning.OFF
     self.angle_hands_on = HandsOn()
     self.angle_drive_rejected = 0
     self.angle_unavailable_frames = 0
@@ -447,6 +449,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.sas_deg = ret.steeringAngleDeg
       self.angle_fb.update(speed_kph=self.eps_speed * CV.MS_TO_KPH)
       self.angle_at_limit = self.angle_fb.at_limit
+      self.angle_law_warning = self.angle_law.update(self.angle_fb.law_suspect or self.angle_fb.law_fault, ret.steeringTorque, ret.steeringAngleDeg)
       self.angle_fb.offset_check(self.sas_deg)
       self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on,
                               self.lkas_effective)

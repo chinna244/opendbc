@@ -445,6 +445,11 @@ MEAS_SAS_INVALID = -128   # the lag sample's value when the SAS was invalid on t
 # since the last LIMIT page. Logs only (angle_v6.LimitWatch): nothing on this side acts on the page.
 V6_RAISED, V6_C6_OK, V6_ZONE, V6_TWIN, V6_RATE = 0x01, 0x02, 0x04, 0x08, 0x40
 V6_REL_X_SHIFT = 4
+# V6: a TRACK_FAULT (the EPS ended steering on its own tracking check) counts as LAW_SUSPECT does, because it can come before a
+# SPEED page has carried that bit: no steering until the car is restarted. False: as on v5.3, it comes back by itself
+V6_TRACK_FAULT_IS_SUSPECT = True
+# below this speed (m/s) steering that is off has ended at a stop: with a suspect law it does not come back when the car moves off
+LAW_STOP_SPEED = 0.5
 
 
 def get_safety_CP():
@@ -539,7 +544,8 @@ def decode_slow(dat: bytes | bytearray, build: int | None = None) -> dict:
   listed BUILD of the latest IDENT page; from V53_BUILD on, MOTOR and TRIM also carry the v5.3 flags (V53_*), and before it
   (or before any IDENT page) the result is the same as v5.2's. From V53_BUILD on, a TRIM page whose SET code is above
   TRIM_SET_MAX is a measurement page (change M: meas, and lag16 with abs_ok_b or fine_bad_raw, coarse_offset, coarse_conf or pass_timer)
-  with no trim_deg or assist_set, and the SPEED page carries auth_held (bit 20). From V6_BUILD on, page LIMIT carries set_id,
+  with no trim_deg or assist_set, and the SPEED page carries auth_held (bit 20). From V6_BUILD on it also carries law_suspect
+  (bit 21), and page LIMIT carries set_id,
   env_k, the flag byte (limit_flags) and its bits (V6_*); before it, or before any IDENT page, page LIMIT decodes to the common
   fields only, as any page this code has no payload for."""
   page = dat[1] >> 5
@@ -587,6 +593,10 @@ def decode_slow(dat: bytes | bytearray, build: int | None = None) -> dict:
       # bit 20 (reserved 0 before): the EPS's AUTH_LOST was raised on a call that found it armed or steering (a loss while
       # moving)
       d.update(auth_held=bool(w >> 20 & 1))
+    if build is not None and build >= V6_BUILD:
+      # bit 21 (0 in every build before): the EPS suspects its own steering law and goes on steering; the driver has to be told
+      # now. It is 0 again once the angle run ends, so the first page with it counts (AngleFeedback.law_suspect)
+      d.update(law_suspect=bool(w >> 21 & 1))
   elif page == Page.LIMIT:
     if build is not None and build >= V6_BUILD:
       f = dat[6]
@@ -681,6 +691,11 @@ class AngleFeedback:
     self.limit: dict | None = None
     self.limit_pages = 0
     self.limit_logged: tuple[int, bool, bool] | None = None
+    # V6: a SPEED page said that the steering law is suspect (LAW_SUSPECT), or the EPS ended steering on its own tracking check
+    # (TRACK_FAULT), which can come before a SPEED page has carried the bit. Both for the rest of the drive: only a new host
+    # process (ignition) clears them
+    self.law_suspect = False
+    self.law_fault = False
     # carstate's word that the EPS should be talking: openpilot's frames reach it and the stock gate is open
     # (set_stream_expected); the telemetry timeout counts only then, from expect_since_ns at the earliest
     self.stream_expected = False
@@ -787,6 +802,8 @@ class AngleFeedback:
       self.fast_ns = t
       if fast["fault"] or fast["reason"] == Reason.TRACK_FAULT:
         self.fault_ns = t
+      if V6_TRACK_FAULT_IS_SUSPECT and fast["reason"] == Reason.TRACK_FAULT and self.build is not None and self.build >= V6_BUILD:
+        self.law_fault = True
       if not fast["ref_latched"]:
         # no reference (yet, or the EPS dropped it on ANGLE_MISMATCH)
         self.ref_losses += 1
@@ -824,6 +841,9 @@ class AngleFeedback:
              "steer_actuator_delay": delay})
       elif slow["page"] == Page.SPEED:
         self.speed, self.speed_ns, self.speed_new = slow, t, True
+        if slow.get("law_suspect") and not self.law_suspect:
+          self.law_suspect = True
+          carlog.error({"event": "mazdaAngleEpsLawSuspect", "firmware": self.firmware, "speed_kph": slow["speed_used_kph"]})
       elif slow["page"] == Page.TRIM:
         if "trim_deg" in slow:
           # a real TRIM page (not a measurement page, change M): the trim, its LEARN and the set
@@ -1257,6 +1277,8 @@ class AngleSender:
   checks itself and says so on 0x6B2 (AngleFeedback)."""
 
   def __init__(self):
+    self.lat_active = False           # openpilot steers (the latest update)
+    self.law_off = False              # V6, the steering law suspect: DRIVE is over for this drive (AngleFeedback.law_suspect, law_fault)
     self.VM = VehicleModel(get_safety_CP())
     self.drive = False
     self.standby_frames = 0
@@ -1287,6 +1309,11 @@ class AngleSender:
              drive_rejected: bool) -> tuple[int, int]:
     """(mode, target in 0.1 deg) for this frame. wheel_deg is 0x082 as the panda measures it, openpilot's measured angle;
     desired_deg, the plan, is in the same frame."""
+    self.lat_active = lat_active
+    # the warning itself ends nothing. But steering that has ended by itself, at a stop or because the EPS gave up, stays off
+    if not self.law_off and (fb.law_fault or (fb.law_suspect and not self.drive and v_ego_raw < LAW_STOP_SPEED)):
+      self.law_off = True
+      carlog.error({"event": "mazdaAngleEpsLawOff", "fault": fb.law_fault, "v_ego": v_ego_raw})
     if fb.restarted:
       # a new telemetry run (counter 0): the EPS came back from a call gap or a stock period and is not
       # steering. Whatever was held before it does not count, even if the run is already fresh again.
@@ -1297,7 +1324,7 @@ class AngleSender:
     if self.drive:
       # a CALL_GAP or STATE_FAULT frame ends DRIVE at once, inside the engage grace too (the EPS has disarmed); a latched
       # fault ends it through fb.steerable (FAULT, and the hold after it)
-      keep = lat_active and fb.steerable and not drive_rejected and not clamped and fb.eps_event is None
+      keep = lat_active and fb.steerable and not drive_rejected and not clamped and fb.eps_event is None and not self.law_off
       self.steering_seen = self.steering_seen or fb.reason in DRIVE_REASONS
       if self.steering_seen:
         fb.accept_used = False      # the EPS steered: a later refusal in this run is a first one again
@@ -1326,7 +1353,7 @@ class AngleSender:
         self.cause = (Cause.PANDA_REFUSED if drive_rejected else Cause.TARGET_CLAMP if clamped else
                       Cause.NOT_RUNNING if self.not_running else fb.cause)
     elif (lat_active and fb.ready and fb.reason == Reason.NO_REQUEST and self.standby_frames >= STANDBY_HOLD_FRAMES
-          and not drive_rejected and not clamp_hold
+          and not drive_rejected and not clamp_hold and not self.law_off
           and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.target_cap_deg(v_ego_raw) or 0.)):
       # Engage from the wheel: the first DRIVE target is exactly the last STANDBY target, which the EPS took as its last
       # accepted target and the panda holds as its last angle; the limits move it to the plan from there.

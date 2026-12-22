@@ -1157,6 +1157,11 @@ class ThinEpsCar(AngleEpsCar):
     self.dropping = False
     self.closings_lost = 0
 
+  def as_v53(self):
+    """V5.3's build: there a TRACK_FAULT comes back by itself. On V6 it does not (angle.V6_TRACK_FAULT_IS_SUSPECT)."""
+    self.build, self.cal_id = angle.V53_BUILD, angle.CAL_ID_R9G
+    return self
+
   def react(self, sends, allowed):
     gated = self.armed and not self.drive and not self.fault and abs(self.start_gap) > self.START_TOL
     super().react(sends, allowed)
@@ -1240,8 +1245,8 @@ class TestThinPath:
     assert k <= 30, k
     assert not any(r["fault_temp"] for r in recs)
 
-  def _steer_then(self, setup, n=600, controlsd=True, plan=3.):
-    sim = ThinEpsCar()
+  def _steer_then(self, setup, n=600, controlsd=True, plan=3., sim=None):
+    sim = sim or ThinEpsCar()
     recs = run([("steer", 200, True, lambda i: plan, None), ("event", n, True, lambda i: plan, setup)], v=self.V, sim=sim,
                controlsd=controlsd)
     assert all(r["mode"] == angle.MODE_DRIVE for r in phase(recs, "steer")[100:])
@@ -1253,7 +1258,7 @@ class TestThinPath:
     def setup(s, i):
       if i == 10:
         s.fault_reason, s.inject_fault = Reason.TRACK_FAULT, True
-    recs, sim = self._steer_then(setup)
+    recs, sim = self._steer_then(setup, sim=ThinEpsCar().as_v53())
     trip = next(r["i"] for r in recs if r["fault_temp"])
     assert trip <= 13 and recs[trip]["fault_cause"] == angle.Cause.EPS_FAULT
     assert recs[trip + 1]["mode"] == angle.MODE_STANDBY
@@ -1421,7 +1426,7 @@ class TestThinPath:
     # the wheel never follows: the EPS's self-check trips (1.0 s), STANDBY clears the first trip, DRIVE again after
     # EPS_FAULT_HOLD_S, the second trip; that one the EPS holds through STANDBY until power-off. Exactly 2 trips, then
     # steerFaultPermanent within TRACK_FAULT_STANDBY_S, and no DRIVE asked again: no cycling
-    sim = ThinEpsCar()
+    sim = ThinEpsCar().as_v53()
 
     def setup(s, i):
       s.stuck = i >= 10
@@ -1456,7 +1461,7 @@ class TestThinPath:
     # |target - wheel| over the band, then the EPS ends steering with TRACK_FAULT (not injected by the test); this side
     # shows steerFaultTemporary at once, STANDBY clears the latch, DRIVE again after EPS_FAULT_HOLD_S (1.0 s) once the
     # wheel follows again
-    sim = ThinEpsCar()
+    sim = ThinEpsCar().as_v53()
 
     def setup(s, i):
       s.stuck = 10 <= i < 300

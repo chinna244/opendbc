@@ -861,6 +861,7 @@ BO_ 1715 EPS_ANGLE_STATUS: 8 XXX
  SG_ SPD_TARGET m5 : 35|10@0+ (0.5,0) [0|300] "kph" XXX
  SG_ SPD_USED m5 : 41|10@0+ (0.5,0) [0|300] "kph" XXX
  SG_ AUTH_HELD m5 : 36|1@0+ (1,0) [0|1] "" XXX
+ SG_ LAW_SUSPECT m5 : 37|1@0+ (1,0) [0|1] "" XXX
  SG_ SET_ID m6 : 39|8@0+ (1,0) [0|255] "" XXX
  SG_ ENV_K m6 : 47|8@0+ (4,0) [0|1020] "" XXX
  SG_ RAISED m6 : 48|1@0+ (1,0) [0|1] "" XXX

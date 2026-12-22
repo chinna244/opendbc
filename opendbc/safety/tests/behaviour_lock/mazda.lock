@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 846 tests, 3497582 calls
+# 846 tests, 3497657 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -545,7 +545,7 @@ f2599baf3b3cef4a opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 d1784910c7fbe5d3 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_flags
 c4b5124deb859462 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_gap_frame_breaking_the_rule_is_sticky
 2f1049007137afe8 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_ident_restarts_a_sequence_on_the_wrong_id
-84cc3c9cb305e58b opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_limit_page_only_from_v6
+578ce377dab40b17 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_limit_page_only_from_v6
 765e63386e74c804 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_listed_pair
 e780668f8d48d66f opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_lost_frame_at_the_start_of_a_run_lapses
 77e6ee7a137e83e5 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_lost_frame_needs_an_established_armed_sequence

@@ -173,11 +173,13 @@ class TestDecode:
       for build in (None, 0x13, 0x14, 0x15):
         assert angle.decode_slow(dat, build) == decode_slow_v53(dat, build), (dat.hex(), build)
 
-  def test_v6_adds_only_the_limit_fields(self):
+  def test_v6_adds_only_the_limit_fields_and_law_suspect(self):
     for dat in _frames():
       new, old = angle.decode_slow(dat, 0x16), decode_slow_v53(dat, 0x16)
       if dat[1] >> 5 == Page.LIMIT:
         assert {k: new[k] for k in old} == old and set(new) - set(old) == LIMIT_KEYS, dat.hex()
+      elif dat[1] >> 5 == Page.SPEED:
+        assert new == {**old, "law_suspect": bool(dat[4] & 0x20)}, dat.hex()
       else:
         assert new == old, dat.hex()
 

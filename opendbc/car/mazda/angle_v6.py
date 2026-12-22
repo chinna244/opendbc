@@ -22,6 +22,7 @@ values to carStateSP for the logs and zoomlink's angle report. A failure inside 
   applied limit to, at the lower of the last two SPEED pages' speeds, while the EPS steers and in its release tail.
 """
 from collections import deque
+from enum import IntEnum
 
 from opendbc.car import DT_CTRL
 from opendbc.car.carlog import carlog
@@ -280,3 +281,40 @@ class LimitWatch:
 assert all(len(r[k]) == 6 for r in V6_ROWS.values() for k in ("axis6", "ceil6", "rl6"))
 assert all(b > a for r in V6_ROWS.values() for a, b in zip(r["axis6"], r["axis6"][1:], strict=False))
 assert all(len(a) == len(v) == 9 for a, v in ROM_TABLES.values())
+
+
+# ---- the warning for a suspect steering law (LAW_SUSPECT, SPEED page bit 21): what the driver gets, by his hand ----
+# When it is due is the EPS's decision, its hand rules included (decisions/BLIND_warning_line.md, D19 18.16 to 18.18). This side
+# only chooses how: the ruling's bar of 2.5 Nm against the law, as a mean over 0.2 s, held for 1.0 s
+LAW_HAND_BAR = 25.                # 0x240 counts, 0.1 Nm each
+LAW_HAND_MEAN_FRAMES = 20         # carState frames
+LAW_HAND_HOLD_FRAMES = 100
+
+
+class LawWarning(IntEnum):
+  OFF = 0
+  TAKE_CONTROL = 1                # full size, the urgent sound
+  TAKE_CONTROL_HELD = 2           # the same without the sound: the driver holds against the law
+  HOLDING = 3                     # he was already holding when it came: a calm text and one chime
+
+
+class LawWatch:
+  """carState rate. A stuck law pushes away from straight ahead, so "against" is a hand that turns the wheel back to the
+  centre: torque and wheel angle of opposite sign (both as 0x082 counts, left positive)."""
+  def __init__(self):
+    self.torque: deque[float] = deque(maxlen=LAW_HAND_MEAN_FRAMES)
+    self.held_frames = 0
+    self.state = LawWarning.OFF
+
+  def update(self, suspect: bool, torque: float, angle_deg: float) -> LawWarning:
+    self.torque.append(-torque if angle_deg > 0. else torque)
+    held = sum(self.torque) / len(self.torque) > LAW_HAND_BAR
+    self.held_frames = min(self.held_frames + 1, LAW_HAND_HOLD_FRAMES) if held else 0
+    long = self.held_frames >= LAW_HAND_HOLD_FRAMES
+    if not suspect:
+      self.state = LawWarning.OFF
+    elif self.state == LawWarning.OFF:
+      self.state = LawWarning.HOLDING if long else LawWarning.TAKE_CONTROL
+    elif self.state != LawWarning.HOLDING or not held:
+      self.state = LawWarning.TAKE_CONTROL_HELD if long else LawWarning.TAKE_CONTROL
+    return self.state

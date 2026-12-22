@@ -1063,6 +1063,9 @@ class MazdaAngleBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     for payload in ([0, 0, 0], [0xFF, 0xFF, 0xFF], [10, 68, 0x40]):
       self.assertTrue(self._gate_case(lambda p=payload: (self._arm(), self._slow(page=angle.Page.LIMIT, payload=p), self._fast())),
                       payload)
+    # nor is V6's SPEED page bit 21 (LAW_SUSPECT) read, alone or with any other bits: it is for the driver, the EPS goes on steering
+    for payload in ([0x20, 0, 0], [0x30, 0xFF, 0xFF], [0x24, 0x90, 0x90]):
+      self.assertTrue(self._gate_case(lambda p=payload: (self._arm(), self._slow(page=angle.Page.SPEED, payload=p), self._fast())), payload)
     # layout 5 only, and never a run's first frame
     for layout in (0, 4, 6, 15):
       self.assertFalse(self._gate_case(lambda lay=layout: (self._arm(), self._slow(page=angle.Page.LIMIT, payload=V6_LIMIT, layout=lay),
