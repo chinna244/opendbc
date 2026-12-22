@@ -195,6 +195,21 @@ class TestSteeringGoesOn:
       out.append(run([("idle", 100, False, lambda i: 0., None), ("engaged", 500, True, _sine(3., 300), hiccup)], sim=sim))
     assert out[0] == out[1] and phase(out[0], "engaged")[-1]["mode"] == angle.MODE_DRIVE
 
+  @pytest.mark.parametrize("suspect_at", [None, 100])
+  def test_the_epss_own_stop_is_no_stuck_steering(self, monkeypatch, suspect_at):
+    # nothing is left to press CANCEL for: the warning goes with the fault and does not come back when the fault clears
+    seen, init = [], LawWatch.update
+
+    def keep(self, *a):
+      seen.append(init(self, *a))
+      return seen[-1]
+    monkeypatch.setattr(angle_v6.LawWatch, "update", keep)
+    self.stop_and_go(suspect_at, fault=True)
+    monkeypatch.undo()
+    n = len(seen) - 1500                                         # the first engaged frame
+    assert set(seen[n + 156:]) == {LawWarning.OFF}
+    assert set(seen[n + 112:n + 150]) == {LawWarning.OFF if suspect_at is None else LawWarning.TAKE_CONTROL}
+
   @pytest.mark.parametrize("counts", [True, False])
   def test_the_epss_own_stop_and_its_one_constant(self, monkeypatch, counts):
     monkeypatch.setattr(angle, "V6_TRACK_FAULT_IS_SUSPECT", counts)

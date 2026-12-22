@@ -460,7 +460,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       if self.unasked_torque.seen and not self.angle_fb.unasked_torque:
         carlog.error({"event": "mazdaAngleEpsUnaskedTorque", "counts": self.lkas_effective, "v_ego": ret.vEgoRaw})
       self.angle_fb.unasked_torque = self.unasked_torque.seen
-      self.angle_law_warning = self.angle_law.update(self.angle_fb.law_suspect or self.angle_fb.law_fault, ret.steeringTorque, ret.steeringAngleDeg)
+      # not once the EPS has ended steering itself (law_fault): there is nothing left to press CANCEL for
+      suspect = self.angle_fb.law_suspect and not self.angle_fb.law_fault
+      self.angle_law_warning = self.angle_law.update(suspect, ret.steeringTorque, ret.steeringAngleDeg)
       self.angle_fb.offset_check(self.sas_deg)
       self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on,
                               self.lkas_effective)
