@@ -376,7 +376,7 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
 V6_CLAMP_AHEAD_KPH = 2.
-V6_CLAMP_INSIDE_DEG = 0.45   # PLACEHOLDER: D22 names 0.40 or 0.45
+V6_CLAMP_INSIDE_DEG = 0.5
 # AT_LIMIT (layout 5, every 0x6B3, revision 3.0): the EPS is at its torque limit: its demand saturated outward or its
 # stall term filling the gap to the limit. Telemetry only: DRIVE
 # goes on. AT_LIMIT_FRAMES 0x6B3 in a row (about 0.3 s) make it persistent, which carstate reports (angle_at_limit)
@@ -621,10 +621,11 @@ def slow_frame_ok(slow: dict) -> bool:
 
 def v6_row_cap_deg(row: tuple[int, ...], kph: float) -> float:
   """The largest target V6 is asked for at kph, by its clamp row (0.1 deg by 0.5 km/h): the row V6_CLAMP_AHEAD_KPH on, and at least
-  V6_CLAMP_INSIDE_DEG inside the row here, on the 0.1 deg grid of the wire (0.45 is 0.5 there: rounding never takes from the distance).
-  Not where the row is the steering's own end (PANDA_MAX_ANGLE, a crawl)."""
-  at = lambda v: row[min(int(max(v, 0.) * 2 + 1e-6), CLAMP_ROW_LEN - 1)]  # noqa: E731
-  here, ahead = at(kph), at(kph + V6_CLAMP_AHEAD_KPH)
+  V6_CLAMP_INSIDE_DEG inside the row here, on the 0.1 deg grid of the wire (rounding never takes from the distance).
+  Between two of the row's speeds "here" is the upper one: the EPS may have rounded up already. Not where the row is the steering's own end
+  (PANDA_MAX_ANGLE, a crawl)."""
+  v = max(kph, 0.) * 2
+  here, ahead = (row[min(k, CLAMP_ROW_LEN - 1)] for k in (math.ceil(v - 1e-6), int(v + 2 * V6_CLAMP_AHEAD_KPH + 1e-6)))
   if here < PANDA_MAX_ANGLE:
     ahead = min(ahead, here - math.ceil(V6_CLAMP_INSIDE_DEG * DEG_TO_CAN - 1e-6))
   return ahead / DEG_TO_CAN

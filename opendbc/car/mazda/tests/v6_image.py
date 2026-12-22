@@ -22,7 +22,7 @@ CAL6, CAL6_MAGIC = (0x57BA0, 0x57BE8), b"C60C"          # D19's layout, 72 B; be
 SPEED_MAX_RAW = 600
 CLAMP_AT = 0x4F1E4                                  # the main calibration's clamp_row (0x4F00C + 0x1D8), u16 x 601
 AHEAD_RAW = 4                                       # D22's ruled look-ahead, 2.0 km/h: written here again, not taken from angle.py
-INSIDE = 5                                          # and the distance to the row at the same speed, 0.45 deg on the wire's 0.1 deg grid (PLACEHOLDER)
+INSIDE = 5                                          # and D22's distance to the row at the same speed, 0.5 deg
 
 
 def _find(img: bytes, words: bytes, area) -> list[int]:
