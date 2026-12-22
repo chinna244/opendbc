@@ -16,7 +16,7 @@ first speed. MON6: the raised limiter rate's own bound on the same speeds, RAISE
 RAISE_END_RAW: from this speed on the cave takes STOCK_ROW, raised or not.
 """
 
-# set_G2_2164_1417.json E3_yes, sha256 1771fc83c46b126a; compared with image 2f270ebf2de1fb40
+# set_G2_1850_1417.json E3_yes, sha256 b638882da32fa858; compared with image 8e276edd7e3e0a49
 # angle_G1.json, sha256 4da3ead40fd9f79c
 _CLAMP = (
   4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700,
@@ -55,11 +55,11 @@ ROM_TABLES: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
   "K": ((20, 40, 60, 80, 100, 120, 160, 200, 240),
         (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862)),
   "R": ((40, 80, 90, 100, 120, 160, 200, 220, 240),
-        (2207, 1445, 1238, 1216, 1180, 1087, 917, 862, 862)),
+        (1887, 1445, 1238, 1216, 1180, 1087, 917, 862, 862)),
 }
 STOCK_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (1724, 1379, 1120, 346, 345, 345))
 STOCK_FLOOR = 862
 MON6: tuple[int, ...] = (12818, 9031, 8157, 5535, 5296, 5296)
-RAISED_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (2164, 1417, 1213, 1156, 1065, 733))
-RAISED_RATE: tuple[int, ...] = (8859, 8739, 7946, 5296, 5296, 5296)
+RAISED_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (1850, 1417, 1213, 1156, 1065, 733))
+RAISED_RATE: tuple[int, ...] = (8860, 8739, 7946, 5296, 5296, 5296)
 RAISE_END_RAW = 210

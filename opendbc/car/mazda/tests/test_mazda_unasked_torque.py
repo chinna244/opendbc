@@ -6,12 +6,13 @@ See the LICENSE.md file in the root directory for more details.
 
 unasked_torque.py: the EPS gives steering torque though neither openpilot nor the car's own lane keeping has asked for any.
 """
+import numpy as np
 import pytest
 
-from opendbc.car.mazda import angle, unasked_torque
+from opendbc.car.mazda import angle, angle_v6, unasked_torque
 from opendbc.car.mazda.interface import CarInterface
 from opendbc.car.mazda.tests.test_mazda_angle_stack import ThinEpsCar, _sine, phase, run
-from opendbc.car.mazda.unasked_torque import UNASKED_TORQUE_S, UnaskedTorque, camera_asks
+from opendbc.car.mazda.unasked_torque import LKAS_EFFECTIVE_MAX, LKAS_EFFECTIVE_MAX_V6, UNASKED_TORQUE_S, UnaskedTorque, camera_asks
 
 MS = 1_000_000
 BUILDS = [b for b, _ in angle.FIRMWARES]
@@ -55,6 +56,28 @@ class TestWatch:
   def test_the_longest_healthy_fades(self, full, step):
     # the EPS's own release, units a 4 ms tick, from full torque: 0.86 s to nothing at the longest
     assert go(steered(), lambda t: max(0., full - step * t / 4) * .7217, 5000) is None
+
+  @pytest.mark.parametrize("slower,told", [(1.0, False), (1.05, False), (1.3, True)])
+  @pytest.mark.parametrize("name", ["no hand", "hand", "cancel"])
+  def test_v6s_fall_after_its_own_end(self, name, slower, told):
+    """No warning on the largest torque seen at each moment. The planted slower fall is told."""
+    t, u = zip(*unasked_torque.V6_END_FALL[name], strict=True)
+    w = steered()
+    w.most = LKAS_EFFECTIVE_MAX_V6
+    assert (go(w, lambda ms: float(np.interp(ms / 1000 / slower, t, u)), 5000) is not None) is told
+
+  def test_what_counts_as_a_reading(self):
+    """V6 gives up to 2208 units. An empty frame reads 2048 counts and is never a torque. Every other build: as before."""
+    assert angle_v6.V6_ROWS["R-S1"]["d_max"] * .7217 < LKAS_EFFECTIVE_MAX_V6 < 2044 and LKAS_EFFECTIVE_MAX == 1300
+    for most, in_, out in ((LKAS_EFFECTIVE_MAX, 1300, 1304), (LKAS_EFFECTIVE_MAX_V6, 1800, 1804)):
+      for sign in (1, -1):
+        w = steered()
+        assert w.most == LKAS_EFFECTIVE_MAX
+        w.most = most
+        assert 880 <= go(w, sign * in_, 3000) <= 920
+        w = steered()
+        w.most = most
+        assert go(w, sign * out, 3000) is None and go(w, -2048, 3000, start=3000) is None
 
   def test_the_edges(self):
     assert go(steered(), 40, 20_000) is None                           # not over it
@@ -145,6 +168,11 @@ class TestStack:
                 ("again", again, True, lambda i: 0., back)], sim=sim)
     monkeypatch.undo()
     return recs, seen
+
+  def test_more_torque_than_the_older_builds_can_give(self, monkeypatch, build):
+    # 1452 counts, 2012 units: V6 can, and is told. From the others it is no torque
+    _, seen = self.drive(monkeypatch, build, stuck=1452.)
+    assert any(on for on, _ in seen) is (build == angle.V6_BUILD)
 
   def test_healthy(self, monkeypatch, build):
     recs, seen = self.drive(monkeypatch, build)

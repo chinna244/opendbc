@@ -49,6 +49,13 @@ def test_the_curve_of_the_epss_own_fall_is_there():
     assert t[0] == 0. and t[-1] <= 2.5 and list(t) == sorted(set(t)) and list(u) == sorted(u, reverse=True) and u[-1] <= unasked_torque.UNASKED_TORQUE_ON
 
 
+def test_the_curve_is_the_final_images():
+  if unasked_torque.V6_END_FALL_PROVISIONAL:
+    why = "curve provisional: V6's fall after its own end is k20's, not the final image's"
+    assert not FREEZE and angle.CAL_ID_V6_PLACEHOLDER in angle.CAL_IDS_V6, why
+    pytest.xfail(why)
+
+
 def image(cal_id, code=b"", item_i=0) -> bytes:
   b = bytearray(b"\xFF" * v6_image.SIZE)
   struct.pack_into(">i", b, v6_image.CAL_ID_AT, cal_id)
