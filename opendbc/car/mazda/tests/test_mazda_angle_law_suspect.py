@@ -104,6 +104,27 @@ class TestReason14:
     assert not fb.law_fault
 
 
+class TestKeptOff:
+  """steering_over goes into a param on openpilot's side, kept_off comes from it when the process starts again"""
+
+  @pytest.mark.parametrize("build", angle.BUILDS)
+  def test_only_v6_is_over_and_only_v6_takes_it_back(self, build):
+    v6 = build == angle.V6_BUILD
+    for lock in ("law_fault", "unasked_torque"):
+      fb = _ready_fb(build=build)
+      assert not fb.steering_over
+      setattr(fb, lock, True)
+      assert fb.steering_over == v6
+    fb = _ready_fb(build=build)
+    fb.kept_off, fb.firmware = True, None
+    _feed(fb, [(angle.FB_SLOW_ADDR, slow(0, payload=[build, *angle.CAL_ID.to_bytes(2, "big")]))])
+    assert fb.law_fault == v6 or fb.firmware is None
+
+  def test_nothing_is_steered_on_the_way(self):
+    fb = AngleFeedback()
+    fb.kept_off = fb.unasked_torque = True
+    assert not fb.steering_over and not fb.ready and not fb.law_fault      # no build yet: no DRIVE either
+
 class TestWatch:
   @staticmethod
   def go(w, suspect, against_nm, frames, angle_deg=-12.):

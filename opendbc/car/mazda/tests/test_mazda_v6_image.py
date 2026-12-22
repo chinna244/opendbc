@@ -137,6 +137,51 @@ class TestCap:
     assert v6_image.cap_problems(whole, NAME) == ["target clamp: this side has no row for the image"]
 
 
+class TestCapOnTheMove:
+  """The host's cap against the row the EPS clamps to, the target held at the cap: least distance in 0.1 deg, and where. The row comes from
+  the trial image's bytes if there is one (EPS_V6_CARLIKE), else from this side."""
+
+  @staticmethod
+  def row():
+    own, path = angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID], os.environ.get("EPS_V6_CARLIKE", "")
+    if not os.path.exists(path):
+      return own
+    with open(path, "rb") as f:
+      f.seek(v6_image.CLAMP_AT)
+      got = struct.unpack(">601H", f.read(1202))
+    assert got == own
+    return got
+
+  @staticmethod
+  def least(row, accels, offs, ages, shift=0):
+    """offs: vEgoRaw against the EPS's speed (km/h); ages: the SPEED page's age (s), the car having changed speed by accel (m/s^2) since"""
+    out = (999, None)
+    for r in range(72, 581):                        # 36 to 290 km/h: below, the row is the steering's own end
+      v = r / 2
+      for a in accels:
+        for age in ages:
+          page = round(max(v - a * 3.6 * age, 0.) * 2) / 2
+          for off in offs:
+            cap = angle.v6_row_cap_deg(row, max(page, v + off), min(page, v + off))
+            out = min(out, (row[r] + shift - round(cap * angle.DEG_TO_CAN), (v, a, age, off)), key=lambda x: x[0])
+    return out
+
+  def test_at_a_steady_speed(self):
+    row = self.row()
+    assert self.least(row, [0.], [x / 2 for x in range(-6, 7)], [0.])[0] >= 5
+    # a page that is up to 4 words old
+    for d in range(-4, 5):
+      for r in range(72, 581):
+        assert row[r] - round(angle.v6_row_cap_deg(row, max(r + d, r) / 2, min(r + d, r) / 2) * angle.DEG_TO_CAN) >= 5, (r, d)
+
+  def test_while_the_speed_changes(self):
+    accels, offs, ages = [-8., -6., -4., -2., 0., 1., 2., 3., 4.], [-1.5, -1., -.5, 0., .5, 1., 1.5], [0., .05, .1]
+    got = self.least(self.row(), accels, offs, ages)
+    assert got[0] >= 0, got                                                   # 0: on the row, at 103 km/h; the EPS clamps past it
+    assert self.least(self.row(), [a for a in accels if a < 3.], offs, ages)[0] >= 1
+    assert self.least(self.row(), accels, offs, ages, shift=-2)[0] < 0        # planted: a row 0.2 deg lower in the EPS shows
+
+
 def test_an_image_of_the_layout_before_d19():
   b = image()
   at, size = v6_image.CAL6[0], 72

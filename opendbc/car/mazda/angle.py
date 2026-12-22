@@ -381,6 +381,8 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # host never asking for more than the row 2 km/h ahead.
 # And never closer than V6_CLAMP_INSIDE_DEG to the row at its present speed: where the row is flat (98 to 101.5 km/h) or falls slowly (from
 # 119 up) 2 km/h ahead is only 0 to 0.3 deg, and the EPS's envelope, which starts at the row, would make the wheel's own swing larger.
+# The 0.5 is kept at a steady speed. While the speed changes (8 m/s^2 down, 4 up) with a SPEED page 0.1 s old and vEgoRaw 1.5 km/h off it can
+# shrink, at 103 km/h and 3 m/s^2 up to nothing; never past the row (test_mazda_v6_image.py TestCapOnTheMove).
 # From 105 to 110 km/h the row RISES, back to V5.2's (angle_v6_rows.RAISE_END_RAW): there the slower speed has the lower word, so "present
 # speed" is every word from V6_CLAMP_AHEAD_KPH under the smaller of the two speeds to the larger one: a car that brakes there has a falling row.
 TGT_CLAMP_FRAMES = 3
@@ -725,10 +727,12 @@ class AngleFeedback:
     self.limit_pages = 0
     self.limit_logged: tuple[int, bool, bool] | None = None
     # V6: a SPEED page said that the steering law is suspect (LAW_SUSPECT), or the EPS ended steering on its own tracking check
-    # (TRACK_FAULT), which can come before a SPEED page has carried the bit. Both for the rest of the drive: only a new host
-    # process (ignition) clears them
+    # (TRACK_FAULT, or SLEW), which can come before a SPEED page has carried the bit. Both for the rest of the drive. law_fault
+    # outlives this process too: openpilot keeps steering_over and says it at the next start of the process with the ignition
+    # still on (kept_off), which counts once the EPS has named itself as V6
     self.law_suspect = False
     self.law_fault = False
+    self.kept_off = False
     self.unasked_torque = False   # the EPS gave torque that nobody asked for (carstate, unasked_torque.py): no DRIVE for the rest of the drive
     # carstate's word that the EPS should be talking: openpilot's frames reach it and the stock gate is open
     # (set_stream_expected); the telemetry timeout counts only then, from expect_since_ns at the earliest
@@ -874,6 +878,9 @@ class AngleFeedback:
         elif (slow["build"], slow["cal_id"]) != self.firmware:
           # the firmware the steering delay is chosen for (steer_actuator_delay), logged once per change
           self.firmware = (slow["build"], slow["cal_id"])
+          if self.kept_off and self.build >= V6_BUILD and not self.law_fault:
+            self.law_fault = True
+            carlog.error({"event": "mazdaAngleEpsKeptOff", "firmware": self.firmware})
           delay = self.steer_actuator_delay
           (carlog.info if delay is not None else carlog.warning)(
             {"event": "mazdaAngleEpsFirmware", "build": slow["build"], "cal_id": slow["cal_id"], "cal": FIRMWARES[self.firmware],
@@ -901,6 +908,12 @@ class AngleFeedback:
         if self.seeds is not None and slow["seeds"] != self.seeds:
           carlog.info({"event": "mazdaAngleEpsSeed", "seeds": slow["seeds"], "was": self.seeds})
         self.seeds = slow["seeds"]
+
+  @property
+  def steering_over(self) -> bool:
+    """V6: no DRIVE until the car is switched off, also for the next process of this drive (kept_off): the EPS ended steering on its
+    own checks, or gave torque that nobody asked for. Never on an older build, which goes by this process's memory alone."""
+    return self.build is not None and self.build >= V6_BUILD and (self.law_fault or self.unasked_torque)
 
   def _v53_page(self, slow: dict) -> None:
     """v5.3's flags on a good TRIM or MOTOR page (decode_slow gives them from V53_BUILD only): MODE and SET_BAD confirmed
