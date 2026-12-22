@@ -620,6 +620,20 @@ class TestTeardownFrames:
       sends += s
     assert not frames(sends, 0x9d, 0)
 
+  def test_the_dash_lead_holds_through_a_flicker(self, teardown_cc, teardown_cs):
+    # LeadIcon: leadVisible shows after 0.5 s and hides after 1 s
+    def lead(t, lead_visible):
+      sends = []
+      for _ in range(int(t / DT_CTRL)):
+        sends += step_teardown(teardown_cc, teardown_cs, lead_visible=lead_visible, v_ego=10., standstill=False)
+      ctrl = parse_frame(CRZ_CTRL, frames(sends, CRZ_CTRL, 0)[-1])
+      return ctrl["RADAR_HAS_LEAD"], ctrl["RADAR_LEAD_RELATIVE_DISTANCE"]
+
+    assert lead(0.4, True) == (0, 0)
+    assert lead(0.2, True) == (1, 2)
+    assert lead(0.9, False) == (1, 2)
+    assert lead(0.2, False) == (0, 0)
+
   def test_nothing_on_the_wire_before_the_takeover(self, teardown_cc, teardown_cs):
     # radar alive and not yet silenced: no stand-in frames, no openpilot accel
     sends = []

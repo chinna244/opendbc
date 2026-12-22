@@ -355,6 +355,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     t+320.9). So through an override the request is the plan's, as the radar's is, but braking no
     harder than the radar's and not at all while it does not brake, as the panda enforces
     (mazda_race.h, mazda_race_build): stock's envelope on any PCM.
+
+    The dash keeps the radar's own lead. openpilot's went out as a copy behind each radar CRZ_CTRL until
+    2026-12-22 and blinked: the frame has no counter to race, and the cluster takes whichever came last.
     """
     # The panda times its bus hold to where this PCM reads the radar's frame, and measures that at the start of
     # every drive: stopped with the cruise off, a few seconds (card sets both flags off the panda's own report).
@@ -396,9 +399,6 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       self.accel_last = accel
 
     can_sends = []
-    lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
-    if self.radar_race and self.frame % CarControllerParams.LEAD_STEP == 0:
-      can_sends.append(mazdacan.create_lead_request(self.packer, lead_shown))
     if long_active and self.frame % CarControllerParams.LONG_STEP == 0:
       # Under the radar's hold the panda takes our accel only with our stop bits beside it (mazda_race_build).
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel,

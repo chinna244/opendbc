@@ -27,52 +27,24 @@ def seconds(t):
 
 
 def test_request_is_bus_0_crz_info_at_50hz(cc, cs):
-  """One CRZ_INFO per two control frames on the main bus and the dash lead at 10 Hz, nothing else
-  of the old takeover: no tracks, no UDS, nothing on the camera bus (the camera keeps the radar's frames)."""
+  """One CRZ_INFO per two control frames on the main bus, nothing else of the old takeover: no
+  CRZ_CTRL, no tracks, no UDS, nothing on the camera bus (the camera keeps the radar's frames)."""
   sent = []
   for _ in range(100):
     sends = step_long(cc, cs, accel=0.5, cruise_engaged=True, v_ego=10.)
     sent.extend(sends)
   assert len(frames(sent, CRZ_INFO, 0)) == 50
-  assert len(frames(sent, CRZ_CTRL, 0)) == 10
-  assert set(addrs(sent)) == {CRZ_INFO, CRZ_CTRL}
+  assert set(addrs(sent)) == {CRZ_INFO}
   assert all(b == 0 for _, _, b in sent)
 
 
-def lead_requests(cc, cs, n, **kwargs):
-  """The lead requests sent over n frames, raw."""
-  sent = []
-  for _ in range(n):
-    sent.extend(step_long(cc, cs, **kwargs))
-  return frames(sent, CRZ_CTRL)
-
-
-def lead(cc, cs, n, **kwargs):
-  """The last lead request over n frames: (RADAR_HAS_LEAD, RADAR_LEAD_RELATIVE_DISTANCE)."""
-  req = parse_frame(CRZ_CTRL, lead_requests(cc, cs, n, **kwargs)[-1])
-  return req["RADAR_HAS_LEAD"], req["RADAR_LEAD_RELATIVE_DISTANCE"]
-
-
-def test_lead_request_carries_only_the_lead(cc, cs):
-  """The panda takes only RADAR_HAS_LEAD and RADAR_LEAD_RELATIVE_DISTANCE from it (mazda_shadow_build)."""
-  req = lead_requests(cc, cs, seconds(1.0), lead_visible=True, cruise_engaged=True, v_ego=10.)[-1]
-  assert req == bytes([0, 0, 0x80, 1 << 5, 0, 0, 0, 0])
-
-
-def test_lead_request_follows_the_lead_icon(cc, cs):
-  """The dash lead shows and hides with the teardown's LeadIcon hysteresis, at the radar's following level
-  moving or stopped (mazdacan.RACE_LEAD_LEVEL)."""
-  assert lead(cc, cs, seconds(0.4), lead_visible=True, v_ego=10.) == (0, 0)
-  assert lead(cc, cs, seconds(0.2), lead_visible=True, v_ego=10.) == (1, 1)
-  assert lead(cc, cs, seconds(0.2), lead_visible=True, standstill=True) == (1, 1)
-  assert lead(cc, cs, seconds(0.9), lead_visible=False, v_ego=10.) == (1, 1)
-  assert lead(cc, cs, seconds(0.2), lead_visible=False, v_ego=10.) == (0, 0)
-
-
-def test_lead_request_goes_out_disengaged(cc, cs):
-  """The panda decides when it applies (openpilot engaged, the radar's cruise active); the request is
-  kept fresh so a frame is ready the moment it does."""
-  assert len(lead_requests(cc, cs, seconds(1.0), long_active=False, lead_visible=True)) == 10
+@pytest.mark.parametrize("lead_visible", [False, True])
+def test_the_dash_lead_stays_the_radars(cc, cs, lead_visible):
+  """No CRZ_CTRL of ours under the race, engaged or not: a second sender makes the dash lead blink."""
+  for engaged in (True, False):
+    for _ in range(seconds(1.5)):
+      sends = step_long(cc, cs, lead_visible=lead_visible, long_active=engaged, cruise_engaged=True, v_ego=10.)
+      assert not frames(sends, CRZ_CTRL)
 
 
 def test_request_carries_the_shaped_command(cc, cs):
