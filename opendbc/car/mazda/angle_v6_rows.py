@@ -8,27 +8,27 @@ What the host keeps of each V6 image listed for a car (angle.V6_IMAGES), written
 edit a value by hand. tests/v6_image.py compares all of it with an image.
 
 CLAMP_ROWS: the target clamp, 0.1 deg by raw 0.5 km/h, 0 to 300 km/h. The EPS cuts a target beyond it and says so (TGT_CLAMP), and three of
-those end DRIVE for a second, so the sender stays inside it (angle.AngleFeedback.target_cap_deg). An image without its row here is
-refused as an unknown calibration. It is V5.2's row under 40 km/h and from RAISE_END_RAW + 10 on; between RAISE_END_RAW and there it RISES.
+those end DRIVE for a second, so the sender stays inside it (angle.AngleFeedback.eps_clamp_deg). It is V5.2's row at every speed. An image
+without its row here is refused as an unknown calibration.
 ROM_TABLES: the ROM's slot-path limit table, (speeds raw 0.5 km/h, values u): one pair, because a raised image has speeds of its own.
 STOCK_ROW, RAISED_ROW: the cave's ceiling rows, stock's while it raises nothing and the raised one, (speeds, values) too; flat below the
 first speed. MON6: the raised limiter rate's own bound on the same speeds, RAISED_RATE the rate itself.
 RAISE_END_RAW: from this speed on the cave takes STOCK_ROW, raised or not.
 """
 
-# set_G2_1850_1417.json E3_yes, sha256 b638882da32fa858; compared with image 8e276edd7e3e0a49
-# angle_G1.json, sha256 4da3ead40fd9f79c
+# set_G4_1850_1417.json E3_yes, row set G4_1850, sha256 b710c74e7881ee12; compared with image 19393dc82d1a3173
+# angle_V52.json, sha256 50c0d58b5457cf54
 _CLAMP = (
   4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700,
   4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700, 4700,
   4700, 4621, 4363, 4126, 3909, 3708, 3522, 3351, 3192, 3044, 2906, 2778, 2658, 2546, 2441, 2343, 2251, 2164, 2082, 2005, 1932, 1863,
-  1798, 1737, 1678, 1623, 1570, 1520, 1473, 1428, 1385, 1344, 1305, 1267, 1231, 1197, 1081, 1046, 1014, 982, 952, 924, 897, 871,
-  846, 822, 800, 778, 757, 738, 719, 701, 683, 670, 657, 645, 633, 612, 603, 594, 585, 569, 553, 536, 520, 504,
-  488, 481, 473, 466, 458, 451, 444, 436, 429, 421, 414, 409, 404, 394, 387, 381, 375, 368, 362, 352, 342, 333,
-  324, 315, 308, 302, 294, 288, 282, 277, 273, 269, 264, 260, 256, 252, 248, 244, 241, 238, 235, 232, 228, 225,
-  222, 219, 216, 214, 211, 208, 206, 204, 201, 198, 197, 196, 193, 192, 190, 189, 189, 188, 187, 186, 186, 185,
-  184, 183, 182, 180, 180, 178, 177, 176, 176, 175, 174, 174, 173, 173, 172, 170, 166, 163, 162, 161, 160, 160,
-  160, 160, 160, 160, 160, 160, 159, 158, 156, 154, 154, 152, 150, 153, 156, 160, 163, 167, 170, 173, 177, 180,
+  1798, 1737, 1678, 1623, 1570, 1520, 1473, 1428, 1385, 1344, 1305, 1267, 1231, 1197, 1165, 1133, 1103, 1075, 1047, 1021, 995, 971,
+  947, 925, 903, 882, 862, 843, 824, 806, 789, 772, 756, 740, 725, 710, 696, 683, 669, 657, 644, 632, 620, 609,
+  598, 588, 577, 567, 557, 548, 539, 530, 521, 513, 505, 497, 489, 481, 474, 467, 460, 453, 446, 440, 434, 428,
+  422, 416, 410, 405, 399, 394, 389, 384, 379, 374, 369, 365, 360, 356, 351, 347, 343, 339, 335, 331, 327, 324,
+  320, 317, 313, 310, 306, 303, 300, 297, 294, 291, 288, 285, 282, 279, 277, 274, 271, 269, 266, 264, 261, 259,
+  257, 254, 252, 250, 248, 245, 243, 241, 239, 237, 235, 233, 231, 230, 228, 226, 224, 222, 221, 219, 217, 216,
+  214, 213, 211, 209, 208, 206, 205, 204, 202, 201, 199, 198, 197, 195, 194, 193, 191, 190, 189, 188, 187, 185,
   184, 183, 182, 181, 180, 179, 178, 177, 176, 175, 174, 173, 172, 171, 170, 169, 168, 167, 166, 165, 164, 163,
   163, 162, 161, 160, 159, 159, 158, 157, 156, 155, 155, 154, 153, 152, 152, 151, 150, 150, 149, 148, 148, 147,
   146, 146, 145, 144, 144, 143, 143, 142, 141, 141, 140, 140, 139, 139, 138, 138, 137, 136, 136, 135, 135, 134,
@@ -61,5 +61,5 @@ STOCK_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240
 STOCK_FLOOR = 862
 MON6: tuple[int, ...] = (12818, 9031, 8157, 5535, 5296, 5296)
 RAISED_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (1850, 1417, 1213, 1156, 1065, 733))
-RAISED_RATE: tuple[int, ...] = (8860, 8739, 7946, 5296, 5296, 5296)
+RAISED_RATE: tuple[int, ...] = (8864, 8739, 7946, 5296, 5296, 5296)
 RAISE_END_RAW = 210

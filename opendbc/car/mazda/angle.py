@@ -32,7 +32,6 @@ the driver override), so this side sends the plan under the panda row's limits a
 
 Every angle on the wire has the sign of 0x082 STEER_ANGLE (openpilot steeringAngleDeg).
 """
-import math
 from enum import IntEnum
 
 import numpy as np
@@ -374,21 +373,12 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # that row without the + 0.2 and the panda's + 1 count, so it never pushes past the clamp; TGT_CLAMP set on
 # TGT_CLAMP_FRAMES 0x6B3 in a row anyway (this side's copy of the row is wrong, or the speed moved) drops to
 # STANDBY, and DRIVE waits TGT_CLAMP_HOLD_S before it comes back.
-# A V6 image has its own, lower row (angle_v6_rows.py, D22), exact to the 0.1 deg: it is read V6_CLAMP_AHEAD_KPH above the
-# larger of SPD_USED and vEgoRaw, for a car that speeds up between two SPEED pages (96 ms), also where
-# vEgoRaw reads low: at 3 m/s^2 up to 3 km/h (R9); on five drives the EPS was at most 0.44 km/h above both.
-# Not to be made smaller: the proof of what the car does when the EPS loses its torque (D22, 72.5 to 82.5 km/h) rests on the
-# host never asking for more than the row 2 km/h ahead.
-# And never closer than V6_CLAMP_INSIDE_DEG to the row at its present speed: where the row is flat (98 to 101.5 km/h) or falls slowly (from
-# 119 up) 2 km/h ahead is only 0 to 0.3 deg, and the EPS's envelope, which starts at the row, would make the wheel's own swing larger.
-# The 0.5 is kept at a steady speed. While the speed changes (8 m/s^2 down, 4 up) with a SPEED page 0.1 s old and vEgoRaw 1.5 km/h off it can
-# shrink, at 103 km/h and 3 m/s^2 up to nothing; never past the row (test_mazda_v6_image.py TestCapOnTheMove).
-# From 105 to 110 km/h the row RISES, back to V5.2's (angle_v6_rows.RAISE_END_RAW): there the slower speed has the lower word, so "present
-# speed" is every word from V6_CLAMP_AHEAD_KPH under the smaller of the two speeds to the larger one: a car that brakes there has a falling row.
+# Every build has the same row, V6 too since 2026-12-22 (COORD-659), so openpilot's own ISO limit (AngleSender.max_angle) is what holds the target at
+# every speed. On the wire it stays 0.5 deg or more inside the row at a steady speed up to 176 km/h, 0.3 above; 0.2 while the speed changes and
+# vEgoRaw reads 1.5 km/h low; and never over the row 2 km/h ahead, which D22's loss-of-torque proof rests on (tests/v6_image.py cap_problems).
+# V6's row is kept in angle_v6_rows.py all the same: an image with another one is not listed.
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
-V6_CLAMP_AHEAD_KPH = 2.
-V6_CLAMP_INSIDE_DEG = 0.5
 # AT_LIMIT (layout 5, every 0x6B3, revision 3.0): the EPS is at its torque limit: its demand saturated outward or its
 # stall term filling the gap to the limit. Telemetry only: DRIVE
 # goes on. AT_LIMIT_FRAMES 0x6B3 in a row (about 0.3 s) make it persistent, which carstate reports (angle_at_limit)
@@ -635,19 +625,6 @@ def slow_frame_ok(slow: dict) -> bool:
   if slow["page"] == Page.IDENT:
     return slow["build"] in BUILDS
   return slow["counter"] != CTR_RESTART
-
-
-def v6_row_cap_deg(row: tuple[int, ...], kph: float, low_kph: float | None = None) -> float:
-  """The largest target V6 is asked for at kph, by its clamp row (0.1 deg by 0.5 km/h): the row V6_CLAMP_AHEAD_KPH on, and at least
-  V6_CLAMP_INSIDE_DEG inside the row here, on the 0.1 deg grid of the wire (rounding never takes from the distance).
-  "Here" is the lowest word from V6_CLAMP_AHEAD_KPH under low_kph (kph without one) to the row's speed at or over kph: where the row falls
-  that is the last one, where it rises (105 to 110 km/h) the first. Not where the row is the steering's own end (PANDA_MAX_ANGLE, a crawl)."""
-  v, last = max(kph, 0.) * 2, CLAMP_ROW_LEN - 1
-  lo = min(int(max((kph if low_kph is None else min(low_kph, kph)) - V6_CLAMP_AHEAD_KPH, 0.) * 2 + 1e-6), last)
-  here, ahead = min(row[lo:min(math.ceil(v - 1e-6), last) + 1]), row[min(int(v + 2 * V6_CLAMP_AHEAD_KPH + 1e-6), last)]
-  if here < PANDA_MAX_ANGLE:
-    ahead = min(ahead, here - math.ceil(V6_CLAMP_INSIDE_DEG * DEG_TO_CAN - 1e-6))
-  return ahead / DEG_TO_CAN
 
 
 class AngleFeedback:
@@ -1216,14 +1193,6 @@ class AngleFeedback:
     floor_ms = max(self.speed["speed_used_kph"] - SPEED_MARGIN_KPH, 0.) / 3.6
     return min(eps_clamp_vm(floor_ms), PANDA_MAX_ANGLE / DEG_TO_CAN)
 
-  def target_cap_deg(self, v_ego_raw: float) -> float | None:
-    """The largest target the sender may ask for: eps_clamp_deg, and on V6 no more than its own row a little ahead of the car."""
-    clamp, row = self.eps_clamp_deg, V6_CLAMP.get(self.firmware) if self.firmware is not None else None
-    if clamp is None or row is None or self.speed is None:
-      return clamp
-    used, ego = self.speed["speed_used_kph"], v_ego_raw * 3.6
-    return min(clamp, v6_row_cap_deg(row, max(used, ego), min(used, ego)))
-
   @property
   def cause(self) -> Cause:
     """The first reason, in this order, that DRIVE is not available on the feedback's side; NONE if it is."""
@@ -1411,7 +1380,7 @@ class AngleSender:
                       Cause.NOT_RUNNING if self.not_running else fb.cause)
     elif (lat_active and fb.ready and fb.reason == Reason.NO_REQUEST and self.standby_frames >= STANDBY_HOLD_FRAMES
           and not drive_rejected and not clamp_hold and not self.law_off and not fb.unasked_torque
-          and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.target_cap_deg(v_ego_raw) or 0.)):
+          and abs(wheel_deg) <= self.max_angle(v_ego_raw) and abs(wheel_deg) <= (fb.eps_clamp_deg or 0.)):
       # Engage from the wheel: the first DRIVE target is exactly the last STANDBY target, which the EPS took as its last
       # accepted target and the panda holds as its last angle; the limits move it to the plan from there.
       self.drive = True
@@ -1428,7 +1397,7 @@ class AngleSender:
       # the target is the measured angle, as in STANDBY.
       plan = wheel_deg if not self.steering_seen and fb.reason == Reason.ANGLE_INVALID else desired_deg
       angle = apply_steer_angle_limits_vm(plan, self.apply_angle_last, v_ego_raw, wheel_deg, True, AngleLimits, self.VM)
-      clamp = fb.target_cap_deg(v_ego_raw)
+      clamp = fb.eps_clamp_deg
       if clamp is not None:
         angle = float(np.clip(angle, -clamp, clamp))
       # the step again, after the lateral-accel ceiling and the EPS's clamp: at a crawl in a tight turn the ceiling moves

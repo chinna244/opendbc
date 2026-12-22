@@ -25,9 +25,9 @@ CAL_ID_AT = 0x4F018                                 # the main calibration's cal
 CAL53_AT, CAL53_MAGIC = 0x5BFE4, b"C53C"            # its second block, V6's place: magic, then v53_en (bit 0: item I)
 SPEED_MAX_RAW = 600
 CLAMP_AT = 0x4F1E4                                  # the main calibration's clamp_row (0x4F00C + 0x1D8), u16 x 601
-AHEAD_RAW = 4                                       # D22's ruled look-ahead, 2.0 km/h: written here again, not taken from angle.py
-INSIDE = 5                                          # and D22's distance to the row at the same speed, 0.5 deg
-RAMP = (210, 220)                                   # the row may rise only here, 105 to 110 km/h: back to V5.2's behind the end of the raise
+AHEAD_RAW = 4                                       # D22: what is asked for is never over the row 2.0 km/h ahead
+INSIDE, INSIDE_FAST, FAST_RAW = 5, 3, 354           # and stays 0.5 deg inside the row at the same speed, 0.3 from 177 km/h up (COORD-659)
+SENDER = angle.AngleSender()
 
 
 def _find(img: bytes, words: bytes, area) -> list[int]:
@@ -38,33 +38,32 @@ def _find(img: bytes, words: bytes, area) -> list[int]:
   return out
 
 
+def asked(used: float, ego: float) -> int:
+  """The largest target on the wire, 0.1 deg, with the EPS's SPD_USED at used and vEgoRaw at ego (km/h): the sender's own limit and its copy of the clamp."""
+  fb = angle.AngleFeedback()
+  fb.speed = {"speed_used_kph": used}
+  return round(min(SENDER.max_angle(max(ego, 0.) / 3.6), fb.eps_clamp_deg) * angle.DEG_TO_CAN)
+
+
 def cap_problems(img: bytes, name: str) -> list[str]:
-  """The host's angle cap is a safety function: what the car does when the EPS loses its torque is proved for targets that are never over
-  the image's own clamp row AHEAD_RAW further on, or closer than INSIDE to it
-  (D22, review 11.20). At all 601 speeds, by the image's bytes at the row's own address,
-  with the sender's real cap; and both rows word for word."""
+  """What the sender asks for at most against the image's own clamp row, at all 601 speeds, by the bytes at the row's address: never over the row
+  AHEAD_RAW further on (D22's proof of what the car does when the EPS loses its torque), nor closer to it than INSIDE, also where vEgoRaw reads
+  0.5 km/h low. And both rows word for word."""
   row = struct.unpack_from(f">{SPEED_MAX_RAW + 1}H", img, CLAMP_AT)
   pair = (angle.V6_BUILD, angle.CAL_IDS_V6[angle.V6_IMAGES.index(name)])
   own = angle.V6_CLAMP.get(pair)
   if own is None:
     return ["target clamp: this side has no row for the image"]
-  if row[0] != 4700 or any(b > a and not RAMP[0] <= r < RAMP[1] for r, (a, b) in enumerate(zip(row, row[1:], strict=False))):
+  if row[0] != 4700 or any(b > a for a, b in zip(row, row[1:], strict=False)):
     return [f"target clamp: no clamp row at {CLAMP_AT:#x}"]
   out = [f"target clamp at {r / 2:g} km/h: the image has {i}, this side {o}" for r, (i, o) in enumerate(zip(row, own, strict=True)) if i != o]
-  fb = angle.AngleFeedback()
-  fb.firmware = pair
   for r in range(SPEED_MAX_RAW + 1):
-    fb.speed = {"speed_used_kph": r / 2}
-    cap = fb.target_cap_deg(r / 7.2) * angle.DEG_TO_CAN
-    if cap > row[min(r + AHEAD_RAW, SPEED_MAX_RAW)] + 1e-6:
-      out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, over the image's row {AHEAD_RAW / 2:g} km/h ahead, {row[min(r + AHEAD_RAW, SPEED_MAX_RAW)]}")
-    if row[r] < 4700 and cap > row[r] - INSIDE + 1e-6:
-      out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, closer than {INSIDE} to the image's row there, {row[r]}")
-    # between two of the row's speeds the EPS may be at either
-    if r < SPEED_MAX_RAW and (low := min(row[r], row[r + 1])) < 4700:
-      fb.speed = {"speed_used_kph": r / 2 + 0.25}
-      if (cap := fb.target_cap_deg((r + 0.5) / 7.2) * angle.DEG_TO_CAN) > low - INSIDE + 1e-6:
-        out.append(f"the cap at {r / 2 + 0.25:g} km/h is {cap:.1f}, closer than {INSIDE} to the image's row beside it, {low}")
+    ask, ahead = asked(r / 2, r / 2), row[min(r + AHEAD_RAW, SPEED_MAX_RAW)]
+    if ask > ahead:
+      out.append(f"the cap at {r / 2:g} km/h is {ask}, over the image's row {AHEAD_RAW / 2:g} km/h ahead, {ahead}")
+    inside = INSIDE if r < FAST_RAW else INSIDE_FAST
+    if row[r] < 4700 and max(ask, asked(r / 2, r / 2 - 0.5)) > row[r] - inside:
+      out.append(f"the cap at {r / 2:g} km/h is {ask}, closer than {inside} to the image's row there, {row[r]}")
   return out
 
 

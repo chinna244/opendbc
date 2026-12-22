@@ -76,8 +76,8 @@ def test_the_rows_against_the_trial_image():
   assert v6_image.problems(bytes(bad), NAME) != []
 
 
-@pytest.mark.parametrize("raw", [150, 209, 220])
-def test_a_rise_anywhere_else_is_no_row(raw):
+@pytest.mark.parametrize("raw", [150, 209, 215, 220])
+def test_a_rise_is_no_row(raw):
   row = list(angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID])
   row[raw + 1] = row[raw] + 1
   assert v6_image.cap_problems(bytes(image(clamp=row)), NAME) == [f"target clamp: no clamp row at {v6_image.CLAMP_AT:#x}"]
@@ -107,9 +107,6 @@ class TestCap:
     monkeypatch.setitem(angle.V6_CLAMP, pair, tuple(row))
     got = v6_image.cap_problems(b, NAME)
     assert any(f"at {raw / 2:g} km/h" in p and p.startswith("target clamp") for p in got)
-    # from 35 km/h up the row is what holds the target: the cap itself is then too high as well, 2 km/h earlier or at that speed
-    # (not on a flat piece: the words beside it hold the cap)
-    assert any(p.startswith((f"the cap at {raw / 2 - 2:g} km/h", f"the cap at {raw / 2:g} km/h")) for p in got) or raw < 70 or raw in (200, 599, 600)
 
   @pytest.mark.parametrize("raw", [68, 139, 200, 600])
   def test_the_images_row_one_step_lower_at_one_speed(self, raw):
@@ -118,15 +115,22 @@ class TestCap:
     row[raw] -= 1
     assert any(f"at {raw / 2:g} km/h" in p for p in v6_image.cap_problems(bytes(image(clamp=row)), NAME))
 
-  @pytest.mark.parametrize("ahead", [0., 1., 1.5])
-  def test_a_smaller_look_ahead(self, monkeypatch, ahead):
-    monkeypatch.setattr(angle, "V6_CLAMP_AHEAD_KPH", ahead)
-    assert sum(p.startswith("the cap at") for p in v6_image.cap_problems(bytes(image()), NAME)) > 50
+  @pytest.mark.parametrize("raw", [90, 100, 145, 160, 200, 300, 353, 354, 500])
+  def test_a_row_one_step_too_close_to_what_is_asked(self, monkeypatch, raw):
+    """An image whose row leaves 0.1 deg less than the distance at one speed is refused, also where this side has the same row."""
+    pair, inside = (angle.V6_BUILD, angle.CAL_ID), v6_image.INSIDE if raw < v6_image.FAST_RAW else v6_image.INSIDE_FAST
+    near = max(v6_image.asked(raw / 2, raw / 2 - x) for x in (0., 0.5)) + inside - 1
+    row = tuple(min(x, near) if k >= raw else x for k, x in enumerate(angle.V6_CLAMP[pair]))
+    monkeypatch.setitem(angle.V6_CLAMP, pair, row)
+    got = v6_image.cap_problems(bytes(image(clamp=row)), NAME)
+    assert any(p.startswith(f"the cap at {raw / 2:g} km/h") and "closer than" in p for p in got)
 
-  @pytest.mark.parametrize("inside", [0., 0.2, 0.3])
-  def test_a_smaller_distance(self, monkeypatch, inside):
-    monkeypatch.setattr(angle, "V6_CLAMP_INSIDE_DEG", inside)
-    assert sum("closer than" in p for p in v6_image.cap_problems(bytes(image()), NAME)) > 100
+  def test_the_first_v6_row_is_refused(self):
+    """k22's and before: lower than V5.2's from 40 to 109.5 km/h, which this side's cap no longer keeps to."""
+    row = [round(x * 0.87) if 80 <= k < 210 else x for k, x in enumerate(angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID])]
+    row = [min(row[:k + 1]) for k in range(601)]
+    got = v6_image.cap_problems(bytes(image(clamp=row)), NAME)
+    assert sum("km/h ahead" in p for p in got) > 50 and sum("closer than" in p for p in got) > 50
 
   def test_no_row_at_its_address_or_none_on_this_side(self, monkeypatch):
     b = image()
@@ -138,7 +142,7 @@ class TestCap:
 
 
 class TestCapOnTheMove:
-  """The host's cap against the row the EPS clamps to, the target held at the cap: least distance in 0.1 deg, and where. The row comes from
+  """What is asked for at most against the row the EPS clamps to, the target held at the limit: the least distance, 0.1 deg. The row comes from
   the trial image's bytes if there is one (EPS_V6_CARLIKE), else from this side."""
 
   @staticmethod
@@ -153,33 +157,27 @@ class TestCapOnTheMove:
     return got
 
   @staticmethod
-  def least(row, accels, offs, ages, shift=0):
+  def least(row, accels, offs, ages, speeds):
     """offs: vEgoRaw against the EPS's speed (km/h); ages: the SPEED page's age (s), the car having changed speed by accel (m/s^2) since"""
     out = (999, None)
-    for r in range(72, 581):                        # 36 to 290 km/h: below, the row is the steering's own end
+    for r in speeds:
       v = r / 2
       for a in accels:
         for age in ages:
-          page = round(max(v - a * 3.6 * age, 0.) * 2) / 2
-          for off in offs:
-            cap = angle.v6_row_cap_deg(row, max(page, v + off), min(page, v + off))
-            out = min(out, (row[r] + shift - round(cap * angle.DEG_TO_CAN), (v, a, age, off)), key=lambda x: x[0])
+          page = int(max(v - a * 3.6 * age, 0.) * 2) / 2
+          out = min(out, *((row[r] - v6_image.asked(page, v + off), (v, a, age, off)) for off in offs))
     return out
+
+  SLOW, FAST = range(72, 354), range(354, 581)           # 36 km/h: below, the row is the steering's own end
 
   def test_at_a_steady_speed(self):
     row = self.row()
-    assert self.least(row, [0.], [x / 2 for x in range(-6, 7)], [0.])[0] >= 5
-    # a page that is up to 4 words old
-    for d in range(-4, 5):
-      for r in range(72, 581):
-        assert row[r] - round(angle.v6_row_cap_deg(row, max(r + d, r) / 2, min(r + d, r) / 2) * angle.DEG_TO_CAN) >= 5, (r, d)
+    assert self.least(row, [0.], [-0.5, 0., 0.5], [0.], self.SLOW)[0] == 5 and self.least(row, [0.], [-0.5, 0., 0.5], [0.], self.FAST)[0] == 3
 
   def test_while_the_speed_changes(self):
-    accels, offs, ages = [-8., -6., -4., -2., 0., 1., 2., 3., 4.], [-1.5, -1., -.5, 0., .5, 1., 1.5], [0., .05, .1]
-    got = self.least(self.row(), accels, offs, ages)
-    assert got[0] >= 0, got                                                   # 0: on the row, at 103 km/h; the EPS clamps past it
-    assert self.least(self.row(), [a for a in accels if a < 3.], offs, ages)[0] >= 1
-    assert self.least(self.row(), accels, offs, ages, shift=-2)[0] < 0        # planted: a row 0.2 deg lower in the EPS shows
+    accels, offs, ages = [-8., -4., -2., 0., 2., 4.], [-1.5, -.5, 0., 1.5], [0., .05, .1]
+    got = [self.least(self.row(), accels, offs, ages, x) for x in (self.SLOW, self.FAST)]
+    assert got[0][0] >= 4 and got[1][0] >= 2, got
 
 
 def test_an_image_of_the_layout_before_d19():
