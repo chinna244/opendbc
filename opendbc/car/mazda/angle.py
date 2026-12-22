@@ -32,6 +32,7 @@ the driver override), so this side sends the plan under the panda row's limits a
 
 Every angle on the wire has the sign of 0x082 STEER_ANGLE (openpilot steeringAngleDeg).
 """
+import math
 from enum import IntEnum
 
 import numpy as np
@@ -370,9 +371,12 @@ SPEED_PAGE_TIMEOUT_S = 1.0
 # vEgoRaw reads low: at 3 m/s^2 up to 3 km/h (R9); on five drives the EPS was at most 0.44 km/h above both.
 # Not to be made smaller: the proof of what the car does when the EPS loses its torque (D22, 72.5 to 82.5 km/h) rests on the
 # host never asking for more than the row 2 km/h ahead.
+# And never closer than V6_CLAMP_INSIDE_DEG to the row at its present speed: where the row is flat (98 to 101.5 km/h) or falls slowly (from
+# 119 up) 2 km/h ahead is only 0 to 0.3 deg, and the EPS's envelope, which starts at the row, would make the wheel's own swing larger.
 TGT_CLAMP_FRAMES = 3
 TGT_CLAMP_HOLD_S = 1.
 V6_CLAMP_AHEAD_KPH = 2.
+V6_CLAMP_INSIDE_DEG = 0.45   # PLACEHOLDER: D22 names 0.40 or 0.45
 # AT_LIMIT (layout 5, every 0x6B3, revision 3.0): the EPS is at its torque limit: its demand saturated outward or its
 # stall term filling the gap to the limit. Telemetry only: DRIVE
 # goes on. AT_LIMIT_FRAMES 0x6B3 in a row (about 0.3 s) make it persistent, which carstate reports (angle_at_limit)
@@ -613,6 +617,17 @@ def slow_frame_ok(slow: dict) -> bool:
   if slow["page"] == Page.IDENT:
     return slow["build"] in BUILDS
   return slow["counter"] != CTR_RESTART
+
+
+def v6_row_cap_deg(row: tuple[int, ...], kph: float) -> float:
+  """The largest target V6 is asked for at kph, by its clamp row (0.1 deg by 0.5 km/h): the row V6_CLAMP_AHEAD_KPH on, and at least
+  V6_CLAMP_INSIDE_DEG inside the row here, on the 0.1 deg grid of the wire (0.45 is 0.5 there: rounding never takes from the distance).
+  Not where the row is the steering's own end (PANDA_MAX_ANGLE, a crawl)."""
+  at = lambda v: row[min(int(max(v, 0.) * 2 + 1e-6), CLAMP_ROW_LEN - 1)]  # noqa: E731
+  here, ahead = at(kph), at(kph + V6_CLAMP_AHEAD_KPH)
+  if here < PANDA_MAX_ANGLE:
+    ahead = min(ahead, here - math.ceil(V6_CLAMP_INSIDE_DEG * DEG_TO_CAN - 1e-6))
+  return ahead / DEG_TO_CAN
 
 
 class AngleFeedback:
@@ -1167,8 +1182,7 @@ class AngleFeedback:
     clamp, row = self.eps_clamp_deg, V6_CLAMP.get(self.firmware) if self.firmware is not None else None
     if clamp is None or row is None or self.speed is None:
       return clamp
-    kph = max(self.speed["speed_used_kph"], v_ego_raw * 3.6) + V6_CLAMP_AHEAD_KPH
-    return min(clamp, row[min(int(max(kph, 0.) * 2 + 1e-6), CLAMP_ROW_LEN - 1)] / DEG_TO_CAN)
+    return min(clamp, v6_row_cap_deg(row, max(self.speed["speed_used_kph"], v_ego_raw * 3.6)))
 
   @property
   def cause(self) -> Cause:

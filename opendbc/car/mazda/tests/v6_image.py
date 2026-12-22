@@ -22,6 +22,7 @@ CAL6, CAL6_MAGIC = (0x57BA0, 0x57BE8), b"C60C"          # D19's layout, 72 B; be
 SPEED_MAX_RAW = 600
 CLAMP_AT = 0x4F1E4                                  # the main calibration's clamp_row (0x4F00C + 0x1D8), u16 x 601
 AHEAD_RAW = 4                                       # D22's ruled look-ahead, 2.0 km/h: written here again, not taken from angle.py
+INSIDE = 5                                          # and the distance to the row at the same speed, 0.45 deg on the wire's 0.1 deg grid (PLACEHOLDER)
 
 
 def _find(img: bytes, words: bytes, area) -> list[int]:
@@ -34,7 +35,8 @@ def _find(img: bytes, words: bytes, area) -> list[int]:
 
 def cap_problems(img: bytes, name: str) -> list[str]:
   """The host's angle cap is a safety function: what the car does when the EPS loses its torque is proved for targets that are never over
-  the image's own clamp row AHEAD_RAW further on (D22, review 11.20). At all 601 speeds, by the image's bytes at the row's own address,
+  the image's own clamp row AHEAD_RAW further on, or closer than INSIDE to it
+  (D22, review 11.20). At all 601 speeds, by the image's bytes at the row's own address,
   with the sender's real cap; and both rows word for word."""
   row = struct.unpack_from(f">{SPEED_MAX_RAW + 1}H", img, CLAMP_AT)
   pair = (angle.V6_BUILD, angle.CAL_IDS_V6[angle.V6_IMAGES.index(name)])
@@ -51,6 +53,8 @@ def cap_problems(img: bytes, name: str) -> list[str]:
     cap = fb.target_cap_deg(r / 7.2) * angle.DEG_TO_CAN
     if cap > row[min(r + AHEAD_RAW, SPEED_MAX_RAW)] + 1e-6:
       out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, over the image's row {AHEAD_RAW / 2:g} km/h ahead, {row[min(r + AHEAD_RAW, SPEED_MAX_RAW)]}")
+    if row[r] < 4700 and cap > row[r] - INSIDE + 1e-6:
+      out.append(f"the cap at {r / 2:g} km/h is {cap:.1f}, closer than {INSIDE} to the image's row there, {row[r]}")
   return out
 
 

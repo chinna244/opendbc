@@ -79,12 +79,13 @@ class TestCap:
     monkeypatch.setitem(angle.V6_CLAMP, pair, tuple(row))
     got = v6_image.cap_problems(b, NAME)
     assert any(f"at {raw / 2:g} km/h" in p and p.startswith("target clamp") for p in got)
-    # from 35 km/h up the row is what holds the target: the cap itself is then too high as well, 2 km/h earlier
-    assert any(p.startswith(f"the cap at {raw / 2 - 2:g} km/h") for p in got) or raw < 70
+    # from 35 km/h up the row is what holds the target: the cap itself is then too high as well, 2 km/h earlier or at that speed
+    assert any(p.startswith((f"the cap at {raw / 2 - 2:g} km/h", f"the cap at {raw / 2:g} km/h")) for p in got) or raw < 70
 
   @pytest.mark.parametrize("raw", [68, 139, 200, 600])
   def test_the_images_row_one_step_lower_at_one_speed(self, raw):
     row = list(angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID])
+    raw = next(k for k in range(raw, 601) if k == 600 or row[k] > row[k + 1])      # the end of a flat piece: it stays a row that never rises
     row[raw] -= 1
     assert any(f"at {raw / 2:g} km/h" in p for p in v6_image.cap_problems(bytes(image(clamp=row)), NAME))
 
@@ -92,6 +93,11 @@ class TestCap:
   def test_a_smaller_look_ahead(self, monkeypatch, ahead):
     monkeypatch.setattr(angle, "V6_CLAMP_AHEAD_KPH", ahead)
     assert sum(p.startswith("the cap at") for p in v6_image.cap_problems(bytes(image()), NAME)) > 50
+
+  @pytest.mark.parametrize("inside", [0., 0.2, 0.3])
+  def test_a_smaller_distance(self, monkeypatch, inside):
+    monkeypatch.setattr(angle, "V6_CLAMP_INSIDE_DEG", inside)
+    assert sum("closer than" in p for p in v6_image.cap_problems(bytes(image()), NAME)) > 100
 
   def test_no_row_at_its_address_or_none_on_this_side(self, monkeypatch):
     b = image()

@@ -1016,8 +1016,8 @@ class TestTargetClamp22:
     clamped, lost, out = self._speeding_up(sign=sign)
     assert (clamped, lost) == (0, 0)
     row, s = angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID], AngleSender()
-    for kph, target in out[600:]:           # and it asks for nearly all it may: the row 3 km/h on, or its own limit
-      assert abs(target) >= min(row[min(600, int(kph * 2) + 6)], s.max_angle(kph / 3.6) * 10) - 2, (kph, target)
+    for kph, target in out[600:]:           # and it asks for nearly all it may: the row 3 km/h on, the row here less its distance, or its own limit
+      assert abs(target) >= min(row[min(600, int(kph * 2) + 6)], row[int(kph * 2)] - 5, s.max_angle(kph / 3.6) * 10) - 2, (kph, target)
 
   @pytest.mark.parametrize("accel,low", [(-3., 0.), (-6., 0.), (-9., 0.), (-3., 3.)])
   def test_v6_slowing_down(self, accel, low):
@@ -1089,10 +1089,43 @@ class TestTargetClamp22:
     fb.firmware = (angle.V6_BUILD, angle.CAL_ID)
     for used, ego, raw in ((100., 100., 204), (100., 90., 204), (90., 100., 204), (100., 100.2, 204), (100., 100.6, 205), (300., 300., 600), (299.9, 0., 600)):
       fb.speed = {"speed_used_kph": used}
-      assert fb.target_cap_deg(ego / 3.6) == pytest.approx(min(row[raw] / 10, fb.eps_clamp_deg)), (used, ego)
+      assert fb.target_cap_deg(ego / 3.6) == pytest.approx(min(row[raw] / 10, row[raw - 4 if raw < 600 else 600] / 10 - 0.5, fb.eps_clamp_deg)), (used, ego)
     for raw in range(601):                  # never above the other builds' cap
       fb.speed = {"speed_used_kph": raw * 0.5}
       assert fb.target_cap_deg(0.) <= fb.eps_clamp_deg
+
+  def test_v6_stays_a_fixed_distance_inside_its_row(self):
+    """60 to 145 km/h by 0.5: the smaller of the row 2.0 km/h ahead and the row here less the distance, by what goes out on the wire."""
+    fb, row, s = AngleFeedback(), angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID], AngleSender()
+    fb.firmware = (angle.V6_BUILD, angle.CAL_ID)
+    assert angle.V6_CLAMP_INSIDE_DEG in (0.40, 0.45)
+    binds = 0
+    for raw in range(120, 291):
+      for used, ego in ((raw, raw), (raw, raw - 6), (raw - 6, raw)):
+        fb.speed = {"speed_used_kph": used / 2}
+        cap = fb.target_cap_deg(ego / 7.2) * angle.DEG_TO_CAN
+        sent = round(min(cap / angle.DEG_TO_CAN, s.max_angle(ego / 7.2)) * angle.DEG_TO_CAN)
+        assert abs(cap - round(cap)) < 1e-6 and sent <= round(cap), raw
+        assert cap <= row[raw + 4] + 1e-6, raw
+        assert cap <= row[raw] - angle.V6_CLAMP_INSIDE_DEG * angle.DEG_TO_CAN + 1e-6, raw
+        assert cap > min(row[raw + 4], row[raw] - angle.V6_CLAMP_INSIDE_DEG * angle.DEG_TO_CAN) - 1, raw      # and no more than the grid takes
+      binds += row[raw] - 5 < row[raw + 4]
+    assert binds > 60 and all(row[raw] - row[raw + 4] < 4 for raw in (*range(196, 200), *range(240, 291)))        # where it is needed
+
+  @pytest.mark.parametrize("inside, steps", [(0.40, 4), (0.45, 5), (0., 0)])
+  def test_the_distance_on_the_wires_grid(self, monkeypatch, inside, steps):
+    monkeypatch.setattr(angle, "V6_CLAMP_INSIDE_DEG", inside)
+    assert angle.v6_row_cap_deg((100,) * 601, 100.) == pytest.approx((100 - steps) / 10)
+
+  def test_the_sender_keeps_the_distance(self):
+    """At 100, 125 and 140 km/h, with a plan far outside: the target on the wire."""
+    for kph in (100., 125., 140.):
+      r, target = TestSender()._engaged(), 0
+      for _ in range(2500):                 # the wheel goes with it: the plan is reached at the panda row's jerk
+        mode, target = r.step(desired=60., wheel=target / 10, v=kph / 3.6, reason=Reason.STEERING)
+        assert mode == angle.MODE_DRIVE
+      here = angle.V6_CLAMP[angle.V6_BUILD, angle.CAL_ID][int(kph * 2)]
+      assert here - 7 <= target <= here - angle.V6_CLAMP_INSIDE_DEG * angle.DEG_TO_CAN, kph
 
   @pytest.mark.parametrize("known", [{}, {(angle.V6_BUILD, 0x1234): (4700,) * 601}])
   def test_a_v6_image_without_its_row_does_not_steer(self, monkeypatch, known):
