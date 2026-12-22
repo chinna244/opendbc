@@ -360,11 +360,14 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # every drive: stopped with the cruise off, a few seconds (card sets both flags off the panda's own report).
     # A car with no read from an earlier drive to race on meanwhile leaves longitudinal to the radar until then:
     # a race timed to the wrong read is lost, and a lost race is a cruise fault.
+    # A car whose race failed its trial keeps the radar's cruise for the rest of the drive (CarControlSP.raceOff,
+    # which card sets with the read requests cleared): to the driver and the UI, longitudinal handed back.
     read_needed = CC_SP.raceReadNeeded
-    self.race_ecu_state = StockEcuState.NOT_NEEDED if not read_needed else \
+    self.race_ecu_state = StockEcuState.HANDED_BACK if CC_SP.raceOff else \
+                          StockEcuState.NOT_NEEDED if not read_needed else \
                           StockEcuState.STOCK_CRUISE_ON if CS.radar_acc_active else \
                           StockEcuState.STARTING if CS.out.standstill else StockEcuState.PARK_TO_TAKE_OVER
-    long_active = CC.enabled and CS.radar_acc_active and not read_needed  # engaged, through a gas override too
+    long_active = CC.enabled and CS.radar_acc_active and not read_needed and not CC_SP.raceOff  # engaged, through a gas override too
     accel_req = CC.actuators.accel
     if CC.cruiseControl.override:
       accel_req = max(CC_SP.zoompilot.planAccel, min(CS.radar_accel, 0.))

@@ -417,37 +417,51 @@ GAS_PRESSED_HOLD = 16
 # (docs/zoompilot/mazda-longitudinal.md). Stored unpadded and matched with nulls stripped.
 
 # The race holds the bus on every PCM, Denso or Mitsubishi (why: mazda_race.h, mazda_race_slot).
-# PCMs the race has been driven on, each with 99.8 % or more of the PCM's echoes ours (outside gas
-# overrides, where we send none) and no freeze: PW8G-188K2- (before the hold was on every PCM), PX2G-188K2-H,
-# PX2D-188K2-H (78 min, route 1542a9aa677a0bcb/000001b6) and PXFG-188K2-C (route
-# 7c735af5fce56485/0000025d) and PX2H-188K2-H (route 4eaa96ecd3da95e2/000002f3, segment 16: 100 %) with it;
-# PW67-188K2-E with it by a user's report, no route yet. PX2G-188K2-F froze without the hold; with it, route
-# 21d103861daeed11/0000017f (45 s of race, 98.7 % ours) held a stale echo for 0.26 s braking at 4 m/s, which
-# tripped the race monitor, so it is not verified.
-# PYKB-188K2-B (Mazda3): zoomlink fleet telemetry 2026-12-18, ~320 km raced with openpilot long, 1 race fault on
-# develop 71d7436709 (route 746d68cd4d5bdae0/00000150, a 5-frame echo of the radar's command), none since the
-# hold/read fixes; race test page 99.8 % ours, 0 radar frames lost in 40,735 cycles.
-# The PCM classes the race is verified on: PW8G, PW67, PXFG, PYKB and the PX2 letter series (PX2G, PX2D, PX2H, ...; not the
-# CX-9's PX23 / PX24). The race is offered on any read engine part (long_mode.race_offered), unverified outside these.
-RACE_PCM_PREFIXES = (b'PW8G-', b'PW67-', b'PXFG-', b'PYKB-')
-# Engine parts the race is known not to work on (the PCM takes the radar's command or freezes): not offered there.
+# The platforms where the race is openpilot longitudinal's default, with no alpha switch (long_mode.py): the ones
+# it has been driven on. Fleet (zoomlink, 2026-12-20): about 1,800 km on 17 cars and 13 engine parts since the hold
+# fix of 2026-12-17 with no race lost: CX-5 2022-25 (15 cars: PW8G, PW67, PXFG and the PX2 letter series), Mazda 3
+# (PYKB-188K2-B, 708 km), CX-9 2021 (PXM7-188K2-E), CX-8 (SH32-188K2-B). No petrol Mazda 6 has raced yet: a car
+# the race does not work on is found by its first drives (the race trial, sunnypilot selfdrive/car/race_trial.py)
+# and goes back to the radar teardown under alpha long. The older bodies stay under alpha long, the race a choice
+# there, untested. Any of them needs a steer-to-zero EPS first (long_capable).
+RACE_PLATFORMS = frozenset({CAR.MAZDA_CX5_2022, CAR.MAZDA_CX8_2023, CAR.MAZDA_CX9_2021, CAR.MAZDA_3, CAR.MAZDA_6})
+# Engine parts the race is known not to work on (the PCM takes the radar's command or freezes): not offered there,
+# on any platform. None now. SHBT-188K2-F (Mazda 6 diesel, the SH07-188K2-W code, which SH08-188K2-W shares) was, with
+# 18 races lost in 159 km (zoomlink e35248afdcdb8f0f): the hold was timed to a guessed read, let go ahead of a read that
+# came late, or was paused by two stray bus errors, and the panda does none of those since 2026-12-21.
 RACE_DENIED_PCM_PREFIXES: tuple[bytes, ...] = ()
-
-
-def race_pcm(engine_fw: list[bytes]) -> bool:
-  """Every engine part reads as PW8G-*, PW67-*, PXFG-*, PYKB-* or PX2<letter>-*: the race is verified on it."""
-  def verified(fw: bytes) -> bool:
-    return fw[4:5] == b'-' and (fw.startswith(RACE_PCM_PREFIXES) or (fw.startswith(b'PX2') and fw[3:4].isalpha()))
-  return bool(engine_fw) and all(verified(fw) for fw in engine_fw)
 
 
 def race_denied(engine_fw: list[bytes]) -> bool:
   """Any engine part is one the race is known not to work on (RACE_DENIED_PCM_PREFIXES)."""
-  return any(fw.startswith(RACE_DENIED_PCM_PREFIXES) for fw in engine_fw) if RACE_DENIED_PCM_PREFIXES else False
+  return any(fw.startswith(RACE_DENIED_PCM_PREFIXES) for fw in engine_fw)
+
+
+def g46l_radar(car_fw) -> bool:
+  """The G46L is the one radar known never to publish 0x361-0x366 on bus 0: parsing its claimed bus would starve
+  radarTracks behind a parser that never goes valid, so it runs vision-only. Any other radar keeps the platform's
+  word: an unlisted newer revision of a working radar must not silently lose its tracks."""
+  return any(fw.ecu == 'fwdRadar' and fw.fwVersion.rstrip(b'\x00') in G46L_RADAR_FW for fw in car_fw)
+
+
+def steer_to_zero_eps(candidate, car_fw) -> bool:
+  """Every gen1 Mazda EPS is the same hardware; only the firmware differs. Steer-to-zero follows the EPS firmware,
+  so a donor-EPS swap carries it and older firmware in a 2022 body loses it. Only an unread EPS (docs, a failed
+  query) falls back to the platform: a forced CX-5 2022 or CX-8 fingerprint on an unlisted older EPS then gets the
+  floor and its banner, not a silent latch."""
+  eps_fw = {fw.fwVersion for fw in car_fw if fw.ecu == 'eps'}
+  return not eps_fw.isdisjoint(STEER_TO_ZERO_EPS_FW) or (not eps_fw and candidate in STEER_TO_ZERO_PLATFORMS)
+
+
+def long_capable(candidate, car_fw) -> bool:
+  """openpilot longitudinal can run on this car: a steer-to-zero EPS (a stock older EPS cuts lateral below 45 kph,
+  so stop-and-go would run unsteered) and an MRCC radar. From the platform and the firmware alone, so it is known
+  before CarParams is built; CarParams carries it as alphaLongitudinalAvailable."""
+  return steer_to_zero_eps(candidate, car_fw) and (Bus.radar in DBC[candidate] or g46l_radar(car_fw))
 
 
 def radar_teardown(CP) -> bool:
-  """Alpha long by radar teardown: set only together with openpilot longitudinal."""
+  """Longitudinal by radar teardown: set only together with openpilot longitudinal."""
   return bool(CP.flags & MazdaFlags.RADAR_TEARDOWN)
 
 G46L_RADAR_FW = {

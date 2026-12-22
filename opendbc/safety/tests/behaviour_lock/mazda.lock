@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 846 tests, 3497150 calls
+# 846 tests, 3497582 calls
 317accb4f79f3058 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -555,7 +555,7 @@ b00e46fe78b1418f opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 8265774c7c66fe56 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_no_meas_ever
 da139095ee595e7e opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_no_speed_ever
 de3f4afe2ce4fa75 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_ok
-da2691e5f72250c3 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_old_and_cross_pairs
+f92331f4bd54f065 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_old_and_cross_pairs
 f8a85137b4571943 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_one_lost_frame_is_kept
 bcecd3c50b17f791 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_other_id_ignored_once_the_build_is_known
 9e904b4c8596757c opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_gate_reason_is_the_controllers
@@ -677,7 +677,7 @@ a57d33545493ed53 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_fwd_h
 e98ac8008d287c0d opendbc/safety/tests/test_defaults.py::TestNoOutput::test_rx_checks_unused_msgs
 913afda28754c75a opendbc/safety/tests/test_defaults.py::TestNoOutput::test_rx_hook
 e13b2a8e06c3791c opendbc/safety/tests/test_defaults.py::TestNoOutput::test_spam_can_buses
-a86083e994eb3e24 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_hook_on_wrong_safety_mode
+497163b89a059c5b opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_hook_on_wrong_safety_mode
 3fe188a69d0dfeb5 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_msg_in_scanned_range
 4f056c83d68808b4 opendbc/safety/tests/test_defaults.py::TestSilent::test_default_controls_not_allowed
 227e31e2155289a7 opendbc/safety/tests/test_defaults.py::TestSilent::test_fwd_hook
@@ -685,7 +685,7 @@ c231e644bbc2e856 opendbc/safety/tests/test_defaults.py::TestSilent::test_manuall
 8d7e8bdd636103b8 opendbc/safety/tests/test_defaults.py::TestSilent::test_rx_checks_unused_msgs
 6da9ac2e1ae50542 opendbc/safety/tests/test_defaults.py::TestSilent::test_rx_hook
 f3bce00ce3dd9102 opendbc/safety/tests/test_defaults.py::TestSilent::test_spam_can_buses
-a53c9207b53b1588 opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_hook_on_wrong_safety_mode
+777952f43c775336 opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_hook_on_wrong_safety_mode
 05af186404c976c5 opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_msg_in_scanned_range
 2a3c5804e4ca3b79 opendbc/safety/tests/test_defaults.py::TestAllOutput::test_default_controls_not_allowed
 5f9810ac28e9fd93 opendbc/safety/tests/test_defaults.py::TestAllOutput::test_fwd_hook

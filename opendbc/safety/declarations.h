@@ -249,7 +249,7 @@ typedef struct {
   uint8_t echo_byte;       // the byte of it that moves whenever the value it took does
   uint32_t read_us[RACE_READS];  // where the read can fall, this long before the beacon's start; [0] is inside the burst, 0 ends the list
   uint32_t keep_addrs[RACE_KEEPS];  // standard IDs a hold waits for rather than hold back; 0 ends the list
-  bool probe;              // the panda's calibration overrides are allowed (its 0xaa-0xac requests)
+  bool probe;              // raced with no bus hold, for the parked test that finds the read
 } RaceSlot;
 
 // A stock frame with no counter cannot be raced: every frame is taken. The panda instead sends its own copy right after each
