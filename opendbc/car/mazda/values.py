@@ -78,8 +78,6 @@ class CarControllerParams:
   LONG_STEP = 2
   # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the stand-in radar static and track frames at 10 Hz.
   RADAR_STEP = 10
-  # Radar race: openpilot's dash lead for the panda's shadow slot at 10 Hz (mazda_race.h keeps it 250 ms).
-  LEAD_STEP = 10
   FSC_SETTLE_T = 1.0           # two CAM_LANEINFO frames past the camera's boot marker before the teardown may start
   STOCK_RADAR_ALIVE_T = 0.05   # a normal CRZ_INFO gap; it does not establish ownership
   STOCK_RADAR_GUARD_T = 1.27   # silence before ownership is trusted, ~12x the longest stock gap
