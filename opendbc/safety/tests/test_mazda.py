@@ -200,9 +200,9 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
   def _cam_tja_press(self, ctr=5, **overrides):
     return self.packer.make_can_msg_safety("CRZ_BTNS", 2, self._tja_values(ctr, **overrides))
 
-  def test_only_the_tire_pressure_reads_reach_the_cluster(self):
-    # fork: UDS 22 2A05 to 2A08 on the main bus, byte exact, at any speed and engaged or not
-    reads = [bytes([0x03, 0x22, 0x2A, did, 0, 0, 0, 0]) for did in (0x05, 0x06, 0x07, 0x08)]
+  def test_only_the_tire_reads_reach_the_cluster(self):
+    # fork: UDS 22 2A05 to 2A08 (pressure) and 2A0A to 2A0D (temperature) on the main bus, byte exact, at any speed and engaged or not
+    reads = [bytes([0x03, 0x22, 0x2A, did, 0, 0, 0, 0]) for did in (0x05, 0x06, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D)]
     for speed in (0, 20):
       self._rx(self._speed_msg(speed))
       for controls_allowed in (False, True):

@@ -18,7 +18,7 @@
 #define MAZDA_PARAM_SP_AUTO_HOLD 4U
 // The Auto Hold button and parking brake switch, from the car.
 #define MAZDA_AUTO_HOLD_BTN 0x203U
-// The instrument cluster's UDS requests: only the tire pressure reads (mazda_tpms_tx).
+// The instrument cluster's UDS requests: only the tire pressure and temperature reads (mazda_tpms_tx).
 #define MAZDA_CLUSTER_UDS 0x720U
 // The parking brake and Auto Hold status, from the car.
 #define MAZDA_EPB           0x79U
@@ -43,11 +43,13 @@ static bool mazda_cam_tja_press_msg_valid(const CANPacket_t *msg) {
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
 }
 
-// openpilot's tire pressure reads (0x720, main bus): exactly ReadDataByIdentifier 2A05 to 2A08, zero padded. It is
-// the UDS service that only reads; no session, write, routine or reset request gets through, at any speed.
+// openpilot's tire reads (0x720, main bus): exactly ReadDataByIdentifier 2A05 to 2A08 (pressure) and 2A0A to 2A0D
+// (temperature), zero padded. It is the UDS service that only reads; no session, write, routine or reset request gets through, at any speed.
 static bool mazda_tpms_tx(const CANPacket_t *msg) {
+  const uint8_t did = msg->data[3];
+  bool tire_did = ((did >= 0x05U) && (did <= 0x08U)) || ((did >= 0x0aU) && (did <= 0x0dU));
   return (msg->data[0] == 0x03U) && (msg->data[1] == 0x22U) && (msg->data[2] == 0x2aU) &&
-         (msg->data[3] >= 0x05U) && (msg->data[3] <= 0x08U) && (msg->data[4] == 0x00U) &&
+         tire_did && (msg->data[4] == 0x00U) &&
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
 }
 
