@@ -5,7 +5,8 @@
 #include "opendbc/safety/modes/mazda_angle.h"
 
 // What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD), the camera-only TJA
-// press-off (MAZDA_PARAM_SP_TJA_BUTTON), the Smart CAN Filter (MAZDA_PARAM_SP_CAN_FILTER) and the tire pressure reads.
+// press-off (MAZDA_PARAM_SP_TJA_BUTTON), the Smart CAN Filter (MAZDA_PARAM_SP_CAN_FILTER), the tire pressure reads and
+// the oil and transmission temperature reads.
 
 // sunnypilot safety param: radar-teardown longitudinal through the Smart CAN Filter, an inline board between the radar
 // and the car (opendbc/car/mazda/can_filter.py). No UDS takeover and no stand-in radar frames: the radar stays online
@@ -20,6 +21,9 @@
 #define MAZDA_AUTO_HOLD_BTN 0x203U
 // The instrument cluster's UDS requests: only the tire pressure and temperature reads (mazda_tpms_tx).
 #define MAZDA_CLUSTER_UDS 0x720U
+// The engine and transmission computers' UDS requests: only one temperature read each (mazda_temps_tx).
+#define MAZDA_ENGINE_UDS 0x7E0U
+#define MAZDA_TRANS_UDS  0x7E1U
 // The parking brake and Auto Hold status, from the car.
 #define MAZDA_EPB           0x79U
 
@@ -50,6 +54,15 @@ static bool mazda_tpms_tx(const CANPacket_t *msg) {
   bool tire_did = ((did >= 0x05U) && (did <= 0x08U)) || ((did >= 0x0aU) && (did <= 0x0dU));
   return (msg->data[0] == 0x03U) && (msg->data[1] == 0x22U) && (msg->data[2] == 0x2aU) &&
          tire_did && (msg->data[4] == 0x00U) &&
+         (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
+}
+
+// openpilot's oil (0x7E0, 1310) and transmission (0x7E1, 1E1C) temperature reads, main bus: exactly these two
+// ReadDataByIdentifier requests, zero padded. Nothing else gets through to the two computers, at any speed.
+static bool mazda_temps_tx(const CANPacket_t *msg) {
+  const bool engine = msg->addr == MAZDA_ENGINE_UDS;
+  return (msg->data[0] == 0x03U) && (msg->data[1] == 0x22U) &&
+         (msg->data[2] == (engine ? 0x13U : 0x1eU)) && (msg->data[3] == (engine ? 0x10U : 0x1cU)) && (msg->data[4] == 0x00U) &&
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
 }
 

@@ -208,6 +208,10 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
+  if ((msg_matches(msg, MAZDA_ENGINE_UDS, MAZDA_MAIN) || msg_matches(msg, MAZDA_TRANS_UDS, MAZDA_MAIN)) && !mazda_temps_tx(msg)) {
+    tx = false;
+  }
+
   // cruise buttons check
   if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
     // allow resume spamming while controls allowed, but
@@ -287,6 +291,8 @@ static void mazda_fwd_clear(const CANPacket_t *msg, uint8_t *clear) {
 #define MAZDA_FORK_TX_MSGS \
   {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false}, \
   {MAZDA_CLUSTER_UDS, 0, 8, .check_relay = false}, \
+  {MAZDA_ENGINE_UDS, 0, 8, .check_relay = false}, \
+  {MAZDA_TRANS_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_CRZ_BTNS, MAZDA_CAM, 8, .check_relay = false},
 
 static safety_config mazda_init(uint16_t param) {

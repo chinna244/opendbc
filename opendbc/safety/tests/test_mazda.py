@@ -221,6 +221,26 @@ class TestMazdaSafety(common.CarSafetyTest, common.DriverTorqueSteeringSafetyTes
               other = dat[:i] + bytes([v]) + dat[i + 1:]
               self.assertEqual(other in reads, self._tx(common.make_msg(0, 0x720, 8, other)), other.hex())
 
+  def test_only_the_temperature_reads_reach_the_engine_and_transmission(self):
+    # fork: UDS 22 1310 (oil) to 0x7E0 and 22 1E1C (transmission) to 0x7E1 on the main bus, byte exact, at any speed and engaged or not
+    reads = {0x7E0: bytes.fromhex("0322131000000000"), 0x7E1: bytes.fromhex("03221e1c00000000")}
+    for speed in (0, 20):
+      self._rx(self._speed_msg(speed))
+      for controls_allowed in (False, True):
+        self.safety.set_controls_allowed(controls_allowed)
+        for addr, dat in reads.items():
+          self.assertTrue(self._tx(common.make_msg(0, addr, 8, dat)), dat.hex())
+          self.assertEqual(controls_allowed, self.safety.get_controls_allowed())
+          self.assertFalse(self._tx(common.make_msg(0, addr, 7, dat[:7])))
+          for bus in (1, 2):
+            self.assertFalse(self._tx(common.make_msg(bus, addr, 8, dat)), dat.hex())
+          for other_addr in ({0x7E0, 0x7E1, 0x7E2, 0x7E8, 0x7E9, 0x7DF, 0x720} - {addr}):
+            self.assertFalse(self._tx(common.make_msg(0, other_addr, 8, dat)), f"{other_addr=:#x}")
+          for i in range(8):
+            for v in range(256):
+              other = dat[:i] + bytes([v]) + dat[i + 1:]
+              self.assertEqual(other == dat, self._tx(common.make_msg(0, addr, 8, other)), other.hex())
+
   def test_no_button_reaches_the_camera(self):
     # openpilot never writes CRZ_BTNS on the camera bus: the TJA press there switches the
     # car's own lane-keep setting off (CAM_SETTINGS), after which the EPS applies no LKAS torque
