@@ -351,7 +351,7 @@ def test_resume_presses_res_under_the_race(cc, cs):
 
 @pytest.mark.parametrize("seed", range(20))
 def test_race_shapes_like_the_teardown(seed):
-  """fork: the race runs our shaper (gear caps, kicks, handover, launch and low-gear ceilings, soft landing): fed the
+  """fork: the race runs our shaper (gear caps, kicks, handover, launch and low-gear ceilings): fed the
   same plan, gear, speed, steering, lead and gas, the race's command is the teardown's frame for frame. Only the brake
   release differs by design (the race's by speed), so the DSC is never braking here."""
   rng = np.random.default_rng(seed)
