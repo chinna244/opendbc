@@ -1600,7 +1600,7 @@ def test_release_command_holds_through_the_debounce_then_jumps(cc, cs):
 def test_near_zero_hold_release_emits_no_pulse(cc, cs):
   # A near-zero hold remains a never-latched release and must not send an unlatch pulse.
   for _ in range(seconds(0.5)):
-    step_long(cc, cs, long_state=STOPPING, accel=-0.5, standstill=False)
+    step_long(cc, cs, long_state=STOPPING, accel=-0.02, standstill=False)
   for _ in range(seconds(2.0)):
     step_long(cc, cs, long_state=STOPPING, accel=-0.02, standstill=True)
   assert cc.accel_last == pytest.approx(-0.02, rel=1e-6, abs=1e-12)

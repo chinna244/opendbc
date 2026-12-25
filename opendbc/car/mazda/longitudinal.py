@@ -145,7 +145,7 @@ class StandstillHold:
   """
 
   def __init__(self, commit_stop: bool = True):
-    # The committed stop under STOP_SPEED is the race's; the radar teardown holds as develop does.
+    # Taking the stop itself from STOP_SPEED down is the race's; the radar teardown only keeps a hold it already has.
     self.commit_stop = commit_stop
     self._reset()
 
@@ -188,7 +188,10 @@ class StandstillHold:
       return
     # Keep STOPPING off once the plan or driver requests acceleration.
     release = gas_pressed or plan_wants_go
-    committed = self.commit_stop and v_ego < STOP_SPEED and (was_holding or plan_accel < 0.)
+    # A hold already on outlasts openpilot's stopping state (it ends at 0.3 m/s) on every radar method while the plan still
+    # brakes: a last slow roll read as standstill, then as 0.34 m/s, dropped the brake at a red light (route 00000074 t+628).
+    committed = v_ego < STOP_SPEED and ((was_holding and plan_accel < 0.) or
+                                        (self.commit_stop and (was_holding or plan_accel < 0.)))
     self.holding = not release and (stopping or standstill or committed)
 
     if self.unlatch_frames > 0:
@@ -456,8 +459,9 @@ class AccelShaper:
       # Stop requesting brake hold after the body ECU takes ownership.
       accel = CarControllerParams.ACCEL_HOLD_LATCHED
     elif sm.holding:
-      # Freeze the braking command while STOPPING is asserted.
-      accel = min(accel, 0.) if plan_accel <= 0. else min(last, 0.)
+      # Freeze the braking command while STOPPING is asserted: a braking plan may ease it to the stock standstill command,
+      # not under it.
+      accel = min(accel, max(last, CarControllerParams.ACCEL_HOLD), 0.) if plan_accel <= 0. else min(last, 0.)
     if sm.resume_unlatching:
       # Bound the latched release pulse to stock's command range.
       accel = min(max(accel, CarControllerParams.ACCEL_HOLD_LATCHED), CarControllerParams.ACCEL_RESUME_PULSE_MAX)

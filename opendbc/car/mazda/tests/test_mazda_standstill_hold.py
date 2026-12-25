@@ -7,12 +7,15 @@ See the LICENSE.md file in the root directory for more details.
 The StandstillHold state machine on its own: the hold, the body-latched relax, the release
 debounce and its firm-plan shortcut, the RESUME_UNLATCHING pulse and its one retry.
 """
+import random
+
 import pytest
 
 from opendbc.car import DT_CTRL
+from opendbc.car.mazda.values import CarControllerParams
 from opendbc.car.mazda.longitudinal import (RELEASE_ACCEL, RELEASE_DEBOUNCE_FRAMES, RELEASE_FIRM_ACCEL, RELEASE_FIRM_FRAMES,
                                             RELEASE_SETTLE_FRAMES, RESUME_REPULSE_FRAMES, RESUME_UNLATCH_LATCHED_FRAMES,
-                                            STOP_SPEED, StandstillHold)
+                                            STOP_SPEED, AccelShaper, StandstillHold)
 
 # Positive plans under and over the firm threshold: the full debounce, and its shortcut.
 GENTLE = RELEASE_FIRM_ACCEL - 0.1
@@ -484,3 +487,54 @@ def test_long_disengage_forgets_the_retry():
   latched_release(sm)
   drive(sm, 1, long_engaged=False)
   assert sm.latched_frames == 0 and not sm.repulsed and not sm.latched_release
+
+
+@pytest.mark.parametrize("commit_stop", [False, True])
+def test_slow_roll_keeps_the_brake(commit_stop):
+  """Route 00000074 t+628, a red light: standstill was read at the end of a last slow roll, the car touched 0.34 m/s, openpilot
+  left its stopping state and the command went from -0.94 to -0.06 with the stop bits off; the car crept 2.3 m."""
+  sm, shaper, last = StandstillHold(commit_stop=commit_stop), AccelShaper(), 0.
+
+  def step(frames, stopping, standstill, plan, v_ego, gas=False):
+    nonlocal last
+    for _ in range(frames):
+      drive(sm, 1, stopping=stopping, standstill=standstill, plan_accel=plan, v_ego=v_ego, gas_pressed=gas)
+      last = shaper.update(True, plan, last, sm, standstill, False, v_ego)
+  step(100, True, True, -0.94, 0.)
+  step(50, False, False, -0.06, 0.34)
+  assert sm.stop_bits and last == pytest.approx(-0.94)
+  # the driver's gas, and speed over STOP_SPEED, still end it at once
+  step(1, False, False, -0.06, 0.34, gas=True)
+  assert not sm.holding
+  step(100, True, True, -0.94, 0.)
+  step(1, False, False, -0.06, STOP_SPEED)
+  assert not sm.holding
+
+
+def test_teardown_keeps_a_hold_but_never_starts_one_rolling():
+  sm = StandstillHold(commit_stop=False)
+  drive(sm, 50, plan_accel=-0.5, v_ego=0.4)
+  assert not sm.holding
+  drive(sm, 1, stopping=True, plan_accel=-0.5, v_ego=0.25)
+  drive(sm, 50, plan_accel=-0.1, v_ego=0.4)
+  assert sm.holding
+  drive(sm, 1, plan_accel=0.01, v_ego=0.4)  # a plan that is done braking has it back at once
+  assert not sm.holding
+
+
+def test_hold_command_invariant():
+  """While our hold is on, before the body has it: never weaker than the frame before or the stock hold, whichever is weaker,
+  and never weaker than a braking plan."""
+  rng = random.Random(0)
+  sm, shaper, last, held = StandstillHold(commit_stop=False), AccelShaper(), 0., 0
+  plan, v = -1., 0.
+  for _ in range(50000):
+    if rng.random() < 0.05:
+      plan, v = rng.uniform(-3., 0.6), rng.choice([0., 0., 0.2, 0.34, 0.45, 0.6])
+    drive(sm, 1, stopping=v < 0.3 and plan < 0.1, standstill=v == 0., plan_accel=plan, v_ego=v, gas_pressed=rng.random() < 0.002)
+    accel = shaper.update(True, plan, last, sm, v == 0., False, v)
+    if sm.holding:
+      held += 1
+      assert accel <= max(last, CarControllerParams.ACCEL_HOLD) + 1e-9
+    last = accel
+  assert held > 5000

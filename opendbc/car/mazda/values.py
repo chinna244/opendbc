@@ -159,6 +159,7 @@ class CarControllerParams:
 
   CANCEL_SETTLE_T = 0.2       # s a cancel request must hold before the first press; the car answers its own inside it
 
+  ACCEL_HOLD = -1024 * ACCEL_CMD_LSB  # m/s2, raw -1024, stock's standstill command
   # Relax the command after the body ECU takes ownership of the brake hold.
   ACCEL_HOLD_LATCHED = -ACCEL_CMD_LSB  # m/s2, raw -1
 
