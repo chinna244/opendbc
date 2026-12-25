@@ -592,7 +592,7 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, MazdaSafetyFlags.EPS_HW)
     self.assertFalse(self.safety.safety_race_idle(self._radar(active=False)))
 
-  # ---- the dash lead (mazda_shadow_build)
+  # ---- the white wheel copy (mazda_shadow_build)
 
   RADAR_CRZ_CTRL = {"CRZ_ACTIVE": 1, "CRZ_AVAILABLE": 1, "ACC_ACTIVE_2": 1, "DISTANCE_SETTING": 2, "HANDS_ON_STEER_WARN": 9,
                     "5_SEC_DISABLE_TIMER": 3, "HANDS_OFF_STEERING": 1}
@@ -601,8 +601,14 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     return self.packer.make_can_msg_safety("CRZ_CTRL", 0, {"RADAR_HAS_LEAD": int(lead_distance > 0),
                                                            "RADAR_LEAD_RELATIVE_DISTANCE": lead_distance, **values})
 
-  def _shadow(self, radar_distance, op_distance, age_us=0, **radar):
-    stock, op = self._crz_ctrl(radar_distance, **{**self.RADAR_CRZ_CTRL, **radar}), self._crz_ctrl(op_distance)
+  def _white_ctrl(self, lead_distance=0):
+    dat = bytearray(self._crz_ctrl(lead_distance)[0].data[0:8])
+    dat[4] |= 0x20
+    return make_msg(0, 0x21c, 8, bytes(dat))
+
+  def _shadow(self, radar_distance, op_distance, age_us=0, white=True, **radar):
+    stock = self._crz_ctrl(radar_distance, **{**self.RADAR_CRZ_CTRL, **radar})
+    op = self._white_ctrl(op_distance) if white else self._crz_ctrl(op_distance)
     built, out = shadow_build(self.safety, stock, op, age_us)
     return built, bytes(stock[0].data[0:8]), out
 
@@ -617,29 +623,17 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     for dist in range(8):
       self.assertEqual(dist <= 5, self._tx(self._crz_ctrl(dist)), dist)
 
-  def test_the_copy_carries_openpilots_lead_and_nothing_else(self):
+  def test_the_copy_never_touches_the_radars_lead(self):
     self._engage()
     for radar_dist in range(6):
-      for op_dist in range(6):
-        built, stock, out = self._shadow(radar_dist, op_dist)
-        dist = (radar_dist or op_dist) if op_dist else 0
-        expect = bytearray(stock)
-        expect[2] = (expect[2] & 0x7F) | (0x80 if op_dist else 0)
-        expect[3] = (expect[3] & 0x1F) | (dist << 5)
-        self.assertEqual(bytes(expect) != stock, built, (radar_dist, op_dist))
-        if built:
-          self.assertEqual(bytes(expect), out, (radar_dist, op_dist))
-
-  def test_no_copy_unless_openpilot_has_the_car(self):
-    self.assertFalse(self._shadow(0, 2)[0])
-    self._engage()
-    self.assertFalse(self._shadow(0, 2, CRZ_ACTIVE=0)[0])
-    self.assertTrue(self._shadow(0, 2)[0])
-
-  def test_a_stale_lead_is_dropped(self):
-    self._engage()
-    self.assertTrue(self._shadow(0, 2, age_us=249_999)[0])
-    self.assertFalse(self._shadow(0, 2, age_us=250_000)[0])
+      for op_dist in range(8):
+        with self.subTest(radar=radar_dist, op=op_dist):
+          self.assertFalse(self._shadow(radar_dist, op_dist, white=False)[0])
+          built, stock, out = self._shadow(radar_dist, op_dist)
+          expect = bytearray(stock)
+          expect[4] |= 0x20
+          self.assertTrue(built)
+          self.assertEqual(bytes(expect), out)
 
   def test_no_copy_in_probe_mode_or_on_a_relay_fault(self):
     self.safety.set_safety_hooks(CarParams.SafetyModel.mazda, RACE | MazdaSafetyFlags.RACE_PROBE)
@@ -652,13 +646,11 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   def test_only_crz_ctrl_is_copied(self):
     self._engage()
-    stock_msg, op_msg = self._crz_ctrl(0, **self.RADAR_CRZ_CTRL), self._crz_ctrl(2)  # held: the packet's memory goes with it
+    stock_msg, op_msg = self._crz_ctrl(0, **self.RADAR_CRZ_CTRL), self._white_ctrl()  # held: the packet's memory goes with it
     stock, op = bytes(stock_msg[0].data[0:8]), bytes(op_msg[0].data[0:8])
     for name, s, o, built in (("both", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 8, op), True),
                               ("stock_addr", self._radar(), make_msg(0, 0x21c, 8, op), False),
                               ("op_addr", make_msg(0, 0x21c, 8, stock), self._accel_msg(0.), False),
-                              ("op_distance", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(7), False),
-                              ("op_distance_6", make_msg(0, 0x21c, 8, stock), self._crz_ctrl(6), False),
                               ("stock_len", make_msg(0, 0x21c, 7, stock[:7]), make_msg(0, 0x21c, 8, op), False),
                               ("op_len", make_msg(0, 0x21c, 8, stock), make_msg(0, 0x21c, 7, op[:7]), False)):
       with self.subTest(case=name):
@@ -666,15 +658,8 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
 
   # ---- the white wheel (byte 4 0x20) rides the same copy while openpilot may steer
 
-  def _white_shadow(self, op_distance=0, age_us=0, white=True, **radar):
-    stock = self._crz_ctrl(0, **{**self.RADAR_CRZ_CTRL, **radar})
-    op = self._crz_ctrl(op_distance)
-    if white:
-      op_dat = bytearray(op[0].data[0:8])
-      op_dat[4] |= 0x20
-      op = make_msg(0, 0x21c, 8, bytes(op_dat))
-    built, out = shadow_build(self.safety, stock, op, age_us)
-    return built, bytes(stock[0].data[0:8]), out
+  def _white_shadow(self, age_us=0, white=True, **radar):
+    return self._shadow(0, 0, age_us, white, **radar)
 
   def test_white_wheel_copied_only_while_openpilot_may_steer(self):
     for mads in (False, True):
@@ -707,16 +692,6 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertFalse(self._white_shadow(white=False)[0])
     self.assertTrue(self._white_shadow(age_us=249_999)[0])
     self.assertFalse(self._white_shadow(age_us=250_000)[0])
-
-  def test_white_wheel_and_lead_together(self):
-    self._engage()
-    built, stock, out = self._white_shadow(op_distance=2)
-    expect = bytearray(stock)
-    expect[2] |= 0x80
-    expect[3] = (expect[3] & 0x1F) | (2 << 5)
-    expect[4] |= 0x20
-    self.assertTrue(built)
-    self.assertEqual(bytes(expect), out)
 
   def test_openpilots_white_wheel_needs_no_engagement_to_send(self):
     op_dat = bytearray(self._crz_ctrl(0)[0].data[0:8])

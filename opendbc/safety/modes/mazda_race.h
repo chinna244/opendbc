@@ -8,12 +8,10 @@
 // after each radar CRZ_INFO the panda sends a copy with the next counter and openpilot's accel in it:
 // the PCM takes ours and drops the radar's next frame as a repeat. openpilot's CRZ_INFO is never sent
 // as is; the panda keeps it and builds each race frame from it and the radar's frame (mazda_race_build,
-// through the core's RaceSlot; the timing is the panda's race.h). The same core keeps openpilot's lead
-// in the radar's CRZ_CTRL for the dash (mazda_shadow_build, ShadowSlot). Nothing here runs without the flag.
+// through the core's RaceSlot; the timing is the panda's race.h). The same core keeps openpilot's white
+// wheel in the radar's CRZ_CTRL for the dash (mazda_shadow_build, ShadowSlot). Nothing here runs without the flag.
 
-// CRZ_CTRL's lead, as the cluster draws it (the CMU's LEADING_VEHICLE_DISPLAY 23|1 and DRSS_DISTANCE
-// 31|3): byte 2 bit 7 and byte 3 bits 7-5.
-#define MAZDA_CRZ_CTRL_LEAD_MASK 0x80U       // byte 2
+// CRZ_CTRL's lead distance, as the cluster draws it (the CMU's DRSS_DISTANCE 31|3): byte 3 bits 7-5.
 #define MAZDA_CRZ_CTRL_LEAD_DIST_MASK 0xE0U  // byte 3
 #define MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT 5U
 #define MAZDA_CRZ_CTRL_LEAD_DIST_MAX 5U
@@ -291,7 +289,7 @@ static const RaceSlot *mazda_race_slot(void) {
   // nose to tail into the PCM's burst, and ours then ends after the read: seen with the radar's frame starting up to
   // 2.5 ms before 0xFD (a 2.6 s freeze, cruise fault). 2900 is what the panda's longest hold (4 ms) allows.
   // Past MAZDA_RACE_FRESH_US openpilot's request only hands back (mazda_race_build).
-  // The probe's slot (MAZDA_PARAM_RACE_PROBE) differs only in letting the panda's calibration overrides through.
+  // The probe's slot (MAZDA_PARAM_RACE_PROBE) differs only in never holding the bus.
   static const RaceSlot MAZDA_RACE_SLOTS[2] = {
     MAZDA_RACE_SLOT_CFG(false),
     MAZDA_RACE_SLOT_CFG(true),
@@ -299,39 +297,23 @@ static const RaceSlot *mazda_race_slot(void) {
   return safety_setup.mazda_radar_race ? &MAZDA_RACE_SLOTS[safety_setup.mazda_race_probe ? 1U : 0U] : NULL;
 }
 
-// The cluster draws the lead car from the radar's CRZ_CTRL, which under the race is the radar's own target (a stopped car
-// from about 17 m; openpilot's camera sees it from 100 m and more). The shadow copy carries openpilot's lead while openpilot
-// has the car (controls allowed, the radar's frame showing cruise active), keeps asking, and its lead differs: whether
-// there is a lead is openpilot's; the distance stays the radar's while both have one (it also carries the stop-and-go
-// phase), is openpilot's when only openpilot has one. The copy also carries openpilot's white wheel (byte 4 0x20, the bit
-// the radar sets itself only from a TJA=2 camera frame) while openpilot is allowed to steer: display only, nothing on
-// the bus reads it but the cluster. Every other bit, the radar's warnings with them, is the radar's.
+// fork: the shadow copy of the radar's CRZ_CTRL carries openpilot's white wheel (byte 4 0x20, the bit the radar sets itself
+// only from a TJA=2 camera frame) while openpilot is allowed to steer and keeps asking: display only, nothing on the bus
+// reads it but the cluster. Every other bit is the radar's, the lead car with them: openpilot's lead went out in this copy
+// until 2026-12-24 and blinked, since the cluster takes whichever frame came last.
 #define MAZDA_SHADOW_FRESH_US 250000U  // the car controller asks at 10 Hz
 #define MAZDA_CRZ_CTRL_WHITE_MASK 0x20U  // byte 4
 
 static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
-  const bool valid = (stock->addr == MAZDA_CRZ_CTRL) && (op->addr == MAZDA_CRZ_CTRL) && (GET_LEN(stock) == 8U) && (GET_LEN(op) == 8U) &&
-                     (mazda_crz_ctrl_lead_distance(op) <= MAZDA_CRZ_CTRL_LEAD_DIST_MAX);
   // called only while mazda_shadow_slot offers the slot, so under the race
+  const bool valid = (stock->addr == MAZDA_CRZ_CTRL) && (op->addr == MAZDA_CRZ_CTRL) && (GET_LEN(stock) == 8U) && (GET_LEN(op) == 8U);
   const bool fresh = valid && (op_age_us < MAZDA_SHADOW_FRESH_US);
-  bool shadow = fresh && !safety_setup.mazda_race_probe && safety.controls_allowed && GET_BIT(stock, MAZDA_CRZ_CTRL_ACTIVE_BIT);
-  const bool white = fresh && mazda_openpilot_controlling() && ((op->data[4] & MAZDA_CRZ_CTRL_WHITE_MASK) != 0U);
+  const bool white = fresh && !safety_setup.mazda_race_probe && mazda_openpilot_controlling() && ((op->data[4] & MAZDA_CRZ_CTRL_WHITE_MASK) != 0U);
   *out = *stock;
-  if (shadow) {
-    // openpilot has a lead when it gives a distance (mazdacan.create_lead_request sets the lead bit with it)
-    const uint8_t op_dist = mazda_crz_ctrl_lead_distance(op);
-    const uint8_t radar_dist = mazda_crz_ctrl_lead_distance(stock);
-    uint8_t dist = 0U;
-    if (op_dist != 0U) {
-      dist = (radar_dist != 0U) ? radar_dist : op_dist;
-    }
-    out->data[2] = (stock->data[2] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_MASK) | ((op_dist != 0U) ? MAZDA_CRZ_CTRL_LEAD_MASK : 0U);
-    out->data[3] = (stock->data[3] & (uint8_t)~MAZDA_CRZ_CTRL_LEAD_DIST_MASK) | (uint8_t)(dist << MAZDA_CRZ_CTRL_LEAD_DIST_SHIFT);
-  }
   if (white) {
     out->data[4] = stock->data[4] | MAZDA_CRZ_CTRL_WHITE_MASK;
   }
-  return (out->data[2] != stock->data[2]) || (out->data[3] != stock->data[3]) || (out->data[4] != stock->data[4]);
+  return out->data[4] != stock->data[4];
 }
 
 static const ShadowSlot *mazda_shadow_slot(void) {

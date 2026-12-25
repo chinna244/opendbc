@@ -17,7 +17,8 @@ from opendbc.car.mazda.tests.conftest import CAM_LANEINFO, CRZ_CTRL, CRZ_INFO, D
 from opendbc.car.mazda.tests.test_mazda_carstate import feed
 from opendbc.car.mazda.values import CAR, MazdaFlags, MazdaSafetyFlags
 from opendbc.sunnypilot.car.interfaces import _initialize_mazda
-from opendbc.sunnypilot.car.mazda.long_mode import RADAR_MODE_CAN_FILTER, RADAR_MODE_PARAM, RADAR_MODE_RACE, RADAR_MODE_TEARDOWN
+from opendbc.sunnypilot.car.mazda.long_mode import HOLD_KEPT, HOLD_NONE, HOLD_PARAM, HOLD_RACE_FAILED, RADAR_MODE_CAN_FILTER, RADAR_MODE_PARAM, \
+  RADAR_MODE_RACE, RADAR_MODE_TEARDOWN
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 from opendbc.sunnypilot.car.stock_ecu import StockEcuState
 
@@ -27,13 +28,13 @@ MODE_OFF = bytes([0xce, 0xfa, 0xad, 0xde, 0x2e, 0, 0, 0])
 LEGACY_RADAR_ADDRS = (RADAR_UDS, RADAR_STATIC, *range(0x361, 0x367))
 
 
-def filter_params(enabled=True, alpha_long=True, candidate=CAR.MAZDA_CX5_2022, mode=None):
+def filter_params(enabled=True, alpha_long=True, candidate=CAR.MAZDA_CX5_2022, mode=None, hold=HOLD_KEPT):
   """The driver's Radar Method as setup_interfaces applies it: the Smart CAN Filter, or (enabled False) the teardown."""
   if mode is None:
     mode = RADAR_MODE_CAN_FILTER if enabled else RADAR_MODE_TEARDOWN
   CP = car_params(candidate, alpha_long=alpha_long, teardown=True)
   CP_SP = car_params_sp(CP, candidate, alpha_long=alpha_long)
-  _initialize_mazda(CP, CP_SP, {RADAR_MODE_PARAM: str(mode)})
+  _initialize_mazda(CP, CP_SP, {HOLD_PARAM: str(hold), RADAR_MODE_PARAM: str(mode)})
   return CP, CP_SP
 
 
@@ -87,6 +88,13 @@ class TestOptIn:
     assert CP_SP.flags & MazdaFlagsSP.CAN_FILTER
     assert CP_SP.safetyParam & MazdaSafetyFlagsSP.CAN_FILTER
     assert not CP.radarUnavailable
+
+  @pytest.mark.parametrize("hold", [HOLD_NONE, HOLD_KEPT, HOLD_RACE_FAILED])
+  def test_the_filter_is_never_raced_instead(self, hold):
+    # upstream's race default (hold unset) must not take a car whose driver chose the filter
+    CP, CP_SP = filter_params(hold=hold)
+    assert CP_SP.flags & MazdaFlagsSP.CAN_FILTER and CP.flags & MazdaFlags.RADAR_TEARDOWN
+    assert not CP.safetyConfigs[0].safetyParam & MazdaSafetyFlags.RADAR_RACE
 
   def test_g46l_radar_stays_vision_only(self):
     CP = car_params(CAR.MAZDA_CX5_2022, alpha_long=True, teardown=True)

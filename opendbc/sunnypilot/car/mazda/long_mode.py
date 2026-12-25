@@ -5,15 +5,23 @@ This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
 
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
 from opendbc.car import Bus, structs
-from opendbc.car.mazda.values import CAR, DBC, MazdaFlags, MazdaSafetyFlags, race_denied, race_pcm
+from opendbc.car.mazda.values import CAR, DBC, RACE_PLATFORMS, MazdaFlags, MazdaSafetyFlags, long_capable, race_denied
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 
-# The driver's choice of how alpha long takes the car, read at car start: the radar teardown (RADAR_MODE_TEARDOWN,
-# the interface's default), which silences the radar over UDS and stands in for it, or the radar race
-# (RADAR_MODE_RACE), still being proven. The race is offered on any engine part openpilot read, except the ones it is
-# known not to work on (values.race_denied): verified on the PCM classes it has been driven on (values.race_pcm),
-# unverified on the rest.
+# How openpilot longitudinal takes a Mazda, settled at car start. Two ways to do it: the radar race (the panda
+# splices openpilot's accel into the live radar's CRZ_INFO: the radar keeps engagement, the dash, the standstill
+# hold, its tracks and the car's emergency braking) and the radar teardown (the radar silenced over UDS and openpilot
+# standing in for it: no tracks, no radar emergency braking). And two ways a car is offered them (long_offer):
+#
+# - by default: a platform the race is driven on (values.RACE_PLATFORMS), its engine part read and not one the race
+#   is known to fail on. Longitudinal is on, by the race, with no alpha switch; the one setting hands cruise back to
+#   the car's own MRCC (STOCK_CRUISE_PARAM)
+# - by the alpha switch: every other car longitudinal can run on, and a default car held on this interface
+#   (HOLD_PARAM). By the teardown, unless the driver picks the race (RADAR_MODE_PARAM) where it is offered
 RADAR_MODE_PARAM = "MazdaRadarMode"
 RADAR_MODE_TEARDOWN = 0
 RADAR_MODE_RACE = 1
@@ -21,22 +29,30 @@ RADAR_MODE_RACE = 1
 # (opendbc/car/mazda/can_filter.py): no UDS, the radar stays online (its AEB and tracks), and the board drops its cruise
 # frames toward the car while openpilot sends its own. Bench-tested on the CX-5 2022 only.
 RADAR_MODE_CAN_FILTER = 2
+STOCK_CRUISE_PARAM = "MazdaStockCruise"
+# Why a car the race is the default on is on the alpha interface all the same. Unset until the device's settings
+# have been carried over once (sunnypilot params_migration).
+HOLD_PARAM = "MazdaAlphaLong"
+HOLD_NONE = 0
+HOLD_KEPT = 1         # set up on alpha long by the teardown before the default existed
+HOLD_RACE_FAILED = 2  # the race failed its first drives here (sunnypilot selfdrive/car/race_trial.py)
 
 
-def race_chosen(params_dict: dict[str, str]) -> bool:
-  """Only an explicit race; anything else is the teardown."""
-  try:
-    return int(params_dict.get(RADAR_MODE_PARAM) or RADAR_MODE_TEARDOWN) == RADAR_MODE_RACE
-  except (TypeError, ValueError):
-    return False
+class LongOffer(NamedTuple):
+  """How a car is offered openpilot longitudinal, and what its settings make of it. For card, the settings screens
+  and sunnylink alike, so they cannot disagree."""
+  alpha_switch: bool = False   # the alpha switch turns longitudinal on
+  stock_switch: bool = False   # longitudinal is the default: STOCK_CRUISE_PARAM hands cruise back to the car
+  radar_method: bool = False   # under the alpha switch the driver may pick the race (RADAR_MODE_PARAM)
+  untested: bool = False       # ... on a platform the race has not been driven on
+  failed: bool = False         # ... after it failed here
+  on: bool = False             # openpilot longitudinal, as the settings stand
+  race: bool = False           # ... by the race
 
 
-def can_filter_chosen(params_dict: dict[str, str]) -> bool:
+def can_filter_chosen(params_dict: dict) -> bool:
   """fork: only an explicit Smart CAN Filter."""
-  try:
-    return int(params_dict.get(RADAR_MODE_PARAM) or RADAR_MODE_TEARDOWN) == RADAR_MODE_CAN_FILTER
-  except (TypeError, ValueError):
-    return False
+  return _int(params_dict.get(RADAR_MODE_PARAM)) == RADAR_MODE_CAN_FILTER
 
 
 def can_filter_offered(CP: structs.CarParams) -> bool:
@@ -44,28 +60,38 @@ def can_filter_offered(CP: structs.CarParams) -> bool:
   return CP.brand == "mazda" and CP.alphaLongitudinalAvailable and CP.carFingerprint == CAR.MAZDA_CX5_2022
 
 
-def engine_fw(CP: structs.CarParams) -> list[bytes]:
-  return [fw.fwVersion for fw in CP.carFw if fw.ecu == 'engine']
+def long_offer(candidate, capable: bool, car_fw, get: Callable[[str], Any], alpha_long: bool) -> LongOffer:
+  """From the platform, the firmware and the settings alone: card asks before CarParams exists (capable from
+  values.long_capable), the settings screens of a CarParams from any earlier start (its alphaLongitudinalAvailable).
+  An unread engine part cannot be held against the deny list, so the race is not offered on one."""
+  if not capable:
+    return LongOffer()
+  engine = [fw.fwVersion for fw in car_fw if fw.ecu == 'engine']
+  offered = bool(engine) and not race_denied(engine)
+  supported = offered and candidate in RACE_PLATFORMS
+  hold = _int(get(HOLD_PARAM))
+  # fork: a stored Smart CAN Filter is a choice of the alpha interface: never raced instead, whatever the hold says
+  if supported and hold == HOLD_NONE and _int(get(RADAR_MODE_PARAM)) != RADAR_MODE_CAN_FILTER:
+    on = not get(STOCK_CRUISE_PARAM)
+    return LongOffer(stock_switch=True, on=on, race=on)
+  return LongOffer(alpha_switch=True, radar_method=offered, untested=offered and not supported, failed=hold == HOLD_RACE_FAILED,
+                   on=alpha_long, race=alpha_long and offered and _int(get(RADAR_MODE_PARAM)) == RADAR_MODE_RACE)
 
 
-def race_offered(CP: structs.CarParams) -> bool:
-  """From the engine part in carFw, not a flag, so the settings show it from a CarParams any build cached: right
-  after an install, before the car starts. Any read part the race is not known to fail on."""
-  fw = engine_fw(CP)
-  return CP.brand == "mazda" and CP.alphaLongitudinalAvailable and bool(fw) and not race_denied(fw)
+def car_long_offer(CP: structs.CarParams, get: Callable[[str], Any], alpha_long: bool) -> LongOffer:
+  return long_offer(CP.carFingerprint, CP.alphaLongitudinalAvailable, CP.carFw, get, alpha_long)
 
 
-def race_verified(CP: structs.CarParams) -> bool:
-  """The race has been driven on this engine part's class (values.race_pcm)."""
-  return race_pcm(engine_fw(CP))
+def long_on(candidate, car_fw, get: Callable[[str], Any], alpha_long: bool) -> bool:
+  """What card builds CarParams on in place of the alpha switch."""
+  return long_offer(candidate, long_capable(candidate, car_fw), car_fw, get, alpha_long).on
 
 
-def apply_long_mode(CP: structs.CarParams, params_dict: dict[str, str]) -> None:
-  """Switch alpha long from the interface's radar teardown to the radar race (mazda.h, mazda_race_build) where it is
-  offered and the driver chose it: the radar keeps engagement, the dash, the standstill hold and the camera's AEB
-  inputs, and openpilot keeps its tracks. Runs before the interface builds its CarState and CarController, which
-  read the flag."""
-  if not (CP.openpilotLongitudinalControl and race_offered(CP) and race_chosen(params_dict)):
+def apply_long_mode(CP: structs.CarParams, params_dict: dict) -> None:
+  """Longitudinal goes from the interface's radar teardown to the radar race (mazda.h, mazda_race_build) where the
+  race is the default or the driver chose it. Runs before the interface builds its CarState and CarController,
+  which read the flag."""
+  if not car_long_offer(CP, params_dict.get, CP.openpilotLongitudinalControl).race:
     return
   CP.flags &= ~MazdaFlags.RADAR_TEARDOWN.value
   safety = CP.safetyConfigs[0]
@@ -86,3 +112,10 @@ def apply_can_filter(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_d
   # The radar stays online behind the board, so its tracks (0x361-0x366) feed radard again. The G46L never publishes
   # them and stays vision-only.
   CP.radarUnavailable = Bus.radar not in DBC[CP.carFingerprint] or bool(CP.flags & MazdaFlags.G46L_RADAR)
+
+
+def _int(value) -> int:
+  try:
+    return int(value or 0)
+  except (TypeError, ValueError):
+    return 0

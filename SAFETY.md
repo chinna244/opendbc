@@ -109,26 +109,27 @@ An answer moves the hold when nothing was known, when it is the read in use, whe
 it is one of the four reads a Mitsubishi PCM can have. Any other answer is reported and waits for a second stop to agree.
 A read the radar's own frame covers cannot be placed by a late frame, on either side of it. When the echo followed ours
 everywhere else and exactly one of the four reads is in that stretch, that read is the answer; with none, the stretch is
-held for as it is. A PCM whose answers move with the radar's frame checks every frame and is not held for, and stays so.
+held for as it is. Such an answer is a guess: it does not move the hold off a read that a stop of the same drive bounded,
+and the first bounded answer replaces it when nothing else agreed with it. A PCM whose answers move with the radar's frame checks every frame and is not held for, and stays so.
 These are panda rules (`race_cal.h`), tested in panda's `tests/test_race_cal.py`
 (`test_ours_is_never_pending_as_the_radars_next_frame_starts`, `test_a_read_at_the_radars_frame_is_the_slots_read_there`,
-`test_one_answer_off_the_slots_reads_moves_no_hold`). They decide when a measuring frame is sent and where the hold is;
+`test_one_answer_off_the_slots_reads_moves_no_hold`, `test_a_guess_never_moves_the_hold_off_a_read_that_was_bounded`). They decide when a measuring frame is sent and where the hold is;
 what a race frame holds is safety's, as above.
 
 Until the read is measured, or handed over from an earlier drive (request 0xad, which only places the hold), openpilot
 sends no accel requests, so nothing is raced and the radar's own cruise has the car. `mazda_race_echo` (one copy) reads
 the echo; it places the hold and decides nothing that is sent. A lost race moves the read as a backstop (`race_read.h`).
 
-The dash lead (`mazda_shadow_build`, 0x21C) copies the radar's CRZ_CTRL with openpilot's lead put in. It does that only
-while controls are allowed and the radar shows cruise active. Every other bit, the radar's warnings included, is the
-radar's (`test_the_copy_carries_openpilots_lead_and_nothing_else`, `test_no_copy_unless_openpilot_has_the_car`).
+The white wheel copy (`mazda_shadow_build`, 0x21C) copies the radar's CRZ_CTRL with the cluster's white wheel bit set. It
+does that only while openpilot may steer. Every other bit, the radar's lead and warnings included, is the radar's
+(`test_the_copy_never_touches_the_radars_lead`, `test_white_wheel_copied_only_while_openpilot_may_steer`).
 
 These frames go out without passing `safety_tx_hook`:
 
 | Frame | Built by | Checked by |
 |---|---|---|
 | race frame (0x21B) | `mazda_race_build` | both safety copies |
-| dash lead copy (0x21C) | `mazda_shadow_build` | both safety copies |
+| white wheel copy (0x21C) | `mazda_shadow_build` | both safety copies |
 | hold frames (`0x21A << 18`, extended, 8 zero bytes) | panda `race_hold_frame`, from the slot | the slot, by the core when the mode is set (see 1 below) |
 
 ## Radar teardown (`LONG`)

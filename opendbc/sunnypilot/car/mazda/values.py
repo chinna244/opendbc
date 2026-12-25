@@ -27,10 +27,12 @@ class MazdaFlagsSP(IntFlag):
   # samples, zero residual, zoompilot/opendbc#7); NA and non-Oceania export clusters show the
   # CAN value exactly. Keyed on the Oceania WMI, so cruiseState.speedCluster is the dash number.
   OCEANIA_CLUSTER = 2
+  # The angle EPS V6 with angle mode switched off: set up as in angle mode, and carstate withholds steering (angle_mode.py).
+  V6_ANGLE_MODE_OFF = 32
   # (4 was the angle EPS's plan-lead switch, 8 and 16 the older firmwares' low-speed hold and roll boost switches.)
   # fork: turn Auto Hold on once per ignition, so ignition off sets the parking brake (opendbc/car/mazda/auto_hold.py).
-  # 32: 4 was upstream's ANGLE_NO_PLAN_LEAD and 8/16 are retired upstream bits.
-  AUTO_HOLD = 32
+  # 128: 4, 8 and 16 are retired upstream bits and 32 is upstream's V6_ANGLE_MODE_OFF (this was 32 until 2026-12-24).
+  AUTO_HOLD = 128
   # fork: the radar teardown through the Smart CAN Filter, an inline board that keeps the radar online
   # (opendbc/car/mazda/can_filter.py): no UDS takeover, and the radar's tracks feed radard. 64: 4 is upstream's.
   CAN_FILTER = 64
