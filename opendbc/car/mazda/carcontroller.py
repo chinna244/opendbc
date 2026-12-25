@@ -140,6 +140,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # the race before the panda has measured the PCM's read: the driver's view of it, and the requests sent
     self.race_ecu_state = StockEcuState.NOT_NEEDED
     self.race_read_requests = 0
+    self.quit_hold_orphan_frames = 0
     self.g46l = bool(CP.flags & MazdaFlags.G46L_RADAR)
     self.radar_counter = 0
     self.radar_session = RadarSessionManager()
@@ -228,6 +229,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     if self.angle_sender is not None:
       apply_torque = 0
 
+    self.quit_hold_orphan_frames = self.quit_hold_orphan_frames + 1 if CS.quit_hold_orphan else 0
+
     # Under the radar teardown, do not cancel a stock MRCC engagement while the stock radar still owns the bus.
     stock_mrcc_owns_cruise = self.radar_teardown and not CS.radar_was_silenced
     # Under the race a disengage of openpilot's own (a fault, a lockout) does not cancel while the cruise
@@ -249,6 +252,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # hold is released in-protocol and ICBM owns CRZ_BTNS.
       if CC.cruiseControl.resume and not self.radar_teardown and self.frame % 5 == 0:
         can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.RESUME))
+      # The PCM still in cruise after a radar-quit hold, with no radar behind it: the panda's CRZ_ENDED did not take
+      elif self.quit_hold_orphan_frames >= CANCEL_SETTLE_FRAMES and self.frame % 10 == 0:
+        can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.CANCEL))
 
     can_sends.extend(self.update_mrcc_cleanup(CC, CC_SP, CS, self.handback_active))
     can_sends.extend(self.update_camera_tja(CC, CS))
@@ -279,7 +285,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
     # the wheel's press pattern owns the counter stream until release.
     icbm_suppress = (CC.cruiseControl.cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
-                     self.mrcc_undo_pending or CS.tja_button == 1)
+                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold or CS.quit_hold_orphan)
     if not icbm_suppress:
       can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame, self.last_button_frame))
 

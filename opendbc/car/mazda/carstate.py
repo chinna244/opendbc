@@ -38,6 +38,8 @@ RACE_RADAR_TAKEN_WINDOW_FRAMES = round(CarControllerParams.RACE_RADAR_TAKEN_WIND
 RACE_FREEZE_FRAMES = round(CarControllerParams.RACE_FREEZE_T / DT_CTRL)
 RACE_SETTLE_FRAMES = round(CarControllerParams.RACE_SETTLE_T / DT_CTRL)
 RACE_LIVE_FRAMES = 3
+QUIT_HOLD_BTN_FRAMES = int(0.5 / DT_CTRL)  # MAZDA_QUIT_HOLD_BTN_US
+QUIT_HOLD_OFF_GEARS = (structs.CarState.GearShifter.park, structs.CarState.GearShifter.reverse, structs.CarState.GearShifter.neutral)
 # Radar teardown (MazdaFlags.RADAR_TEARDOWN).
 FSC_SETTLE_FRAMES = int(CarControllerParams.FSC_SETTLE_T / DT_CTRL)
 STOCK_RADAR_ALIVE_FRAMES = int(CarControllerParams.STOCK_RADAR_ALIVE_T / DT_CTRL)
@@ -137,6 +139,16 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # cycle's race and radar accels over the echo's window; per cycle, the echoes of the radar's
     # command; how long the echo has been stale; how long the race has run free of the gas.
     self.race_frames_this_update: list[float] = []
+    # The race's radar-quit hold (mazda_race.h): the radar ended its cruise by itself and
+    # the panda's race frames keep the PCM in cruise. Cycles since such a frame; the hold; and the PCM
+    # still in cruise after a hold ended, which the controller cancels.
+    self.race_in_cruise_age = RACE_LIVE_FRAMES
+    self.race_radar_off = False
+    self.quit_hold_confirmed = False
+    self.quit_hold_wait = 0
+    self.quit_hold_btn_age = QUIT_HOLD_BTN_FRAMES
+    self.quit_hold = False
+    self.quit_hold_orphan = False
     self.race_accels: deque[list[float]] = deque(maxlen=RACE_ECHO_WINDOW_FRAMES + 1)
     self.radar_accels: deque[list[float]] = deque(maxlen=RACE_ECHO_WINDOW_FRAMES + 1)
     self.race_radar_taken: deque[int] = deque(maxlen=RACE_RADAR_TAKEN_WINDOW_FRAMES)
@@ -318,6 +330,38 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     settled = cam_laneinfo_fresh and not (laneinfo["NO_ERR_BIT"] or laneinfo["ERR_BIT"])
     self.fsc_settled_frames = self.fsc_settled_frames + 1 if settled else 0
 
+  def update_quit_hold(self, cp, ret) -> None:
+    """The panda's radar-quit hold, read off its own race frames: in cruise while the radar's are not.
+    The panda decides; this ends with it, or on the brake, a cancel press or the PCM first."""
+    # its two frames can disagree: on a fault of its own CRZ_CTRL drops CRZ_AVAILABLE and keeps CRZ_ACTIVE for 0.3 s past
+    # CRZ_INFO's ACC_ACTIVE (FSC, routes 00000043 and 0000004f)
+    radar_active = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1 and cp.vl["CRZ_INFO"]["ACC_ACTIVE"] == 1
+    pcm_active = cp.vl["PEDALS"]["ACC_ACTIVE"] == 1
+    btns = cp.vl["CRZ_BTNS"]
+    # BIT1_INV is the main switch on the CX-5 (route 0000004f t+631.4)
+    pressed = any(btns[s] == 1 for s in ("CAN_OFF", "CANCEL", "MODE_X", "MODE_Y", "BIT1_INV"))
+    # a press counts as long as the panda counts it (MAZDA_QUIT_HOLD_BTN_US)
+    self.quit_hold_btn_age = 0 if pressed else self.quit_hold_btn_age + 1
+    # out of drive, a door or the belt: the radar may have quit for one of them, and openpilot's own answer is a soft disable
+    driver_off = ret.brakePressed or self.quit_hold_btn_age < QUIT_HOLD_BTN_FRAMES or ret.doorOpen or ret.seatbeltUnlatched or \
+                 ret.gearShifter in QUIT_HOLD_OFF_GEARS
+    live = not radar_active and pcm_active and not driver_off
+    racing = live and self.race_in_cruise_age < RACE_LIVE_FRAMES
+    held = self.quit_hold
+    if not live:
+      self.quit_hold, self.quit_hold_confirmed, self.quit_hold_wait = False, False, 0
+    elif racing and (held or self.cruise_enabled):
+      self.quit_hold = self.quit_hold_confirmed = True
+    elif not self.quit_hold_confirmed and self.cruise_enabled and self.quit_hold_wait < RACE_LIVE_FRAMES:
+      # the radar's cancel can come in an update ahead of the panda's first held frame: wait for it, not disengage
+      self.quit_hold = True
+      self.quit_hold_wait += 1
+    else:
+      self.quit_hold = False
+    # a radar that quits on a fault drops this too, with the PCM still in cruise
+    self.cruise_available = self.cruise_available or self.quit_hold
+    self.quit_hold_orphan = not radar_active and pcm_active and not self.quit_hold and (held or self.quit_hold_orphan)
+
   def update_race(self, cp) -> bool:
     """The live radar's CRZ_INFO, and whether the PCM still takes the race frames (values.RACE_*):
     True once its 0x21F echo shows the radar's command RACE_RADAR_TAKEN times in a window, or a
@@ -325,9 +369,11 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     race has run RACE_SETTLE_T after it starts or after a gap in the panda's frames, which the echo
     trails. The gas does not pause it: the panda races through a press."""
     info = cp.vl["CRZ_INFO"]
-    self.radar_accel = info["ACCEL_CMD"]
-    self.radar_acc_active = info["ACC_ACTIVE"] == 1
-    self.radar_hold = any(info[s] == 1 for s in ("STOPPING", "STOPPING_2"))
+    # off, the radar's field reads full scale, which is no command
+    self.radar_accel = 0. if self.quit_hold else info["ACCEL_CMD"]
+    self.radar_acc_active = info["ACC_ACTIVE"] == 1 or self.quit_hold
+    # in a radar-quit hold the panda sends the radar's stop bits to nobody
+    self.radar_hold = any(info[s] == 1 for s in ("STOPPING", "STOPPING_2")) and not self.quit_hold
 
     self.race_accels.append(self.race_frames_this_update)
     self.radar_accels.append(list(cp.vl_all["CRZ_INFO"]["ACCEL_CMD"]) or [self.radar_accel])
@@ -526,11 +572,15 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     else:
       # CRZ_AVAILABLE represents adaptive-cruise availability, not the main switch.
       self.cruise_available = cp.vl["CRZ_CTRL"]["CRZ_AVAILABLE"] == 1
-      self.cruise_enabled = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1
+      if self.CP.openpilotLongitudinalControl:
+        self.update_quit_hold(cp, ret)
+      self.cruise_enabled = cp.vl["CRZ_CTRL"]["CRZ_ACTIVE"] == 1 or self.quit_hold
       if self.CP.openpilotLongitudinalControl:
         # DISTANCE_SETTING counts down from the dash's four bars
         distance_setting = int(cp.vl["CRZ_CTRL"]["DISTANCE_SETTING"])
-        self.gap_bars = 5 - distance_setting if 1 <= distance_setting <= 4 else 0
+        # a radar that quit on a fault reads 0 (route 0000004f t+613): the driver's last setting stands through the hold
+        if not (self.quit_hold and distance_setting == 0):
+          self.gap_bars = 5 - distance_setting if 1 <= distance_setting <= 4 else 0
       ret.cruiseState.available = self.cruise_available
       ret.cruiseState.enabled = self.cruise_enabled
       # Under the radar race the radar holds the car at a stop and openpilot's RES press releases it,

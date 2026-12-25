@@ -58,7 +58,8 @@ static bool mazda_race_allowed(void) {
 // counter the radar uses next. The PCM rejects a repeated counter (holding the last accepted
 // value) and accepts any other, so the radar's next frame is the one it drops. Everything but the
 // accel and openpilot's standstill bits (below) is the radar's: ACC_ACTIVE, status, and its own
-// standstill bits, so a radar cancel or hold reaches the car one frame late at most. While the
+// standstill bits, so a radar hold or a cancel somebody asked for reaches the car one frame late at most (one nobody did: the
+// radar-quit hold, below). While the
 // radar holds (STOPPING), its accel stays too, or the harder of the two at a stop both ask for. Its
 // release pulse (RESUME_UNLATCHING) is kept, accel and all, only while openpilot's fresh request
 // accelerates without asking to stop: that is the launch the pulse belongs to. The radar also pulses at a stop it did not plan when the body
@@ -114,13 +115,111 @@ static bool mazda_radar_frame_acc_only(const CANPacket_t *stock) {
 }
 
 // The PCM ignores CRZ_INFO's accel while the radar's ACC is off, and the car is stopped: the frames the read is
-// measured on. Never one of the radar's emergency frames.
+// measured on. Never one of the radar's emergency frames, nor under a radar-quit hold (below), where the PCM is in cruise.
 static bool mazda_race_idle(const CANPacket_t *stock) {
   return (stock->addr == MAZDA_CRZ_INFO) && (GET_LEN(stock) == 8U) && !GET_BIT(stock, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT) &&
-         !safety.vehicle_moving && mazda_radar_frame_acc_only(stock);
+         !safety.vehicle_moving && !safety.mazda_quit_hold && !safety.mazda_quit_hold_ending && mazda_radar_frame_acc_only(stock);
 }
 
-static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+// The radar-quit hold. The radar ends its own cruise with no brake and no button: past 380 deg of wheel (12 times), on a
+// fault of its own (FSC, 4 times) and on a straight (twice; routes 0000002b to 0000004f, 2026-12). Every one is the same on
+// this bus: CRZ_INFO ACC_ACTIVE 1->0 with CRZ_ENDED, and the PCM leaves cruise 50 to 100 ms later, on the radar's next frame
+// after that one repeats our counter. So the race goes on from the radar's frame with ACC_ACTIVE and SET_ALLOWED set and the
+// cruise-ending flags clear, and the PCM carries out openpilot's command as before (route 0000003c t+619.5, 8 s: a turn, a
+// straight and braking to 1 mph). From there openpilot drives as it does with the radar silenced. The radar kept ACC_SET_ALLOWED
+// clear for all of that hold and set it 0.1 s after the PCM left cruise, so the hold does not wait for it and has no time limit. A limit put the driver out of cruise at a moment nothing chose (the
+// same route, t+627.5). It ends when the driver brakes, cancels or turns the main switch off, openpilot cancels or goes quiet,
+// controls drop, the PCM leaves cruise, or the radar is back in it.
+// The race frame covers the radar's CRZ_ENDED, so a hold that just stopped would leave the PCM in cruise on a radar that commands nothing,
+// so the race then sends CRZ_ENDED itself until the PCM is out (MAZDA_QUIT_HOLD_END_US at most).
+#define MAZDA_QUIT_HOLD_END_US 1000000U
+#define MAZDA_QUIT_HOLD_BTN_US 500000U        // a press this recent is what ended the radar's cruise
+#define MAZDA_QUIT_HOLD_OP_US 200000U         // there is no radar command to hand back to
+
+static void mazda_quit_hold_end(void) {
+  if (safety.mazda_quit_hold) {
+    safety.mazda_quit_hold = false;
+    safety.mazda_quit_hold_ending = safety.mazda_pcm_acc_active;
+    safety.mazda_quit_hold_ts = safety_ts;
+  }
+}
+
+static bool mazda_quit_hold_may_start(void) {
+  const bool pressed_off = safety.mazda_cruise_off_btn_seen &&
+                           (safety_get_ts_elapsed(safety_ts, safety.mazda_cruise_off_btn_ts) < MAZDA_QUIT_HOLD_BTN_US);
+  return safety.controls_allowed && safety.mazda_pcm_acc_active && !safety.brake_pressed && !pressed_off;
+}
+
+// CAN_OFF, CANCEL, MODE_Y, MODE_X and BIT1_INV, the main switch on the CX-5. Received, the driver's; sent, openpilot's cancel.
+static void mazda_quit_hold_button(const CANPacket_t *msg) {
+  if (((msg->data[0] & 0x03U) != 0U) || ((msg->data[1] & 0xE0U) != 0U)) {
+    safety.mazda_cruise_off_btn_seen = true;
+    safety.mazda_cruise_off_btn_ts = safety_ts;
+    mazda_quit_hold_end();
+  }
+}
+
+static void mazda_quit_hold_rx(const CANPacket_t *msg) {
+  // controls are dropped by the checks that follow the rx hook, so this sees it on the next frame
+  if (!safety.controls_allowed || safety.brake_pressed) {
+    mazda_quit_hold_end();
+  }
+  if (safety.mazda_quit_hold_ending && (safety_get_ts_elapsed(safety_ts, safety.mazda_quit_hold_ts) >= MAZDA_QUIT_HOLD_END_US)) {
+    safety.mazda_quit_hold_ending = false;
+  }
+
+  if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+    mazda_quit_hold_button(msg);
+  }
+  if (msg_matches(msg, MAZDA_PEDALS, MAZDA_MAIN)) {
+    safety.mazda_pcm_acc_active = GET_BIT(msg, 3U);
+    if (!safety.mazda_pcm_acc_active) {
+      safety.mazda_quit_hold = false;
+      safety.mazda_quit_hold_ending = false;
+    }
+  }
+  if (msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN)) {
+    const bool active = GET_BIT(msg, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
+    if (active) {
+      safety.mazda_quit_hold = false;
+      safety.mazda_quit_hold_ending = false;
+    } else if (safety.mazda_radar_acc_active && mazda_quit_hold_may_start()) {
+      safety.mazda_quit_hold = true;
+      safety.mazda_quit_hold_ending = false;
+    } else {
+      // the radar stays off
+    }
+    safety.mazda_radar_acc_active = active;
+  }
+}
+
+// The radar's frame as the race reads it: in a hold, the same frame with the radar still in cruise, and without the stop and
+// release bits of a radar that quit during its own stop: those would keep its accel, which reads full scale once it is off.
+static CANPacket_t mazda_quit_hold_frame(const CANPacket_t *stock) {
+  CANPacket_t frame = *stock;
+  if (safety.mazda_quit_hold) {
+    frame.data[4] = (uint8_t)((frame.data[4] & 0xE7U) | 0x06U);  // 33 and 34 set, 35 and 36 clear
+    frame.data[5] = (uint8_t)(frame.data[5] & 0xFBU);            // STOPPING
+    frame.data[6] = (uint8_t)(frame.data[6] & 0xAFU);            // STOPPING_2, RESUME_UNLATCHING
+  }
+  return frame;
+}
+
+// The radar's frame with the next counter: with CRZ_ENDED it takes the PCM out of cruise, as it is (an emergency) every byte
+// reaches the brake ECU, which drops the radar's own as a repeat of the hold's last.
+static void mazda_quit_hold_end_frame(const CANPacket_t *stock, bool emergency, CANPacket_t *out) {
+  *out = *stock;
+  out->returned = 0U;
+  out->rejected = 0U;
+  if (!emergency) {
+    out->data[4] = (uint8_t)((stock->data[4] & 0xFDU) | 0x10U);
+  }
+  out->data[6] = (uint8_t)((stock->data[6] & 0xF0U) | ((mazda_get_counter(stock) + 1U) & 0x0FU));
+  out->data[7] = (uint8_t)(((uint32_t)stock->data[7] + (uint32_t)mazda_crz_info_checksum(out->data) -
+                            (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
+}
+
+static bool mazda_race_build_from(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
   const bool radar_active = GET_BIT(stock, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
   const int op_accel = mazda_crz_info_accel(op);
   const bool op_valid = (op->addr == MAZDA_CRZ_INFO) && (GET_LEN(op) == 8U) && (GET_LEN(stock) == 8U) &&
@@ -225,6 +324,34 @@ static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, ui
                               (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
   }
   return race;
+}
+
+static bool mazda_race_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
+  const bool radar_info = (stock->addr == MAZDA_CRZ_INFO) && (GET_LEN(stock) == 8U) && !GET_BIT(stock, MAZDA_CRZ_INFO_ACC_ACTIVE_BIT);
+  const bool quiet = safety.mazda_quit_hold && (op_age_us >= MAZDA_QUIT_HOLD_OP_US);
+  bool built = false;
+  // an emergency is the radar's frame as it is: only the cruise-ending bits 35 and 36 may be the cancel's
+  CANPacket_t cruise_only = *stock;
+  cruise_only.data[4] = (uint8_t)((cruise_only.data[4] & 0xE7U) | 0x06U);
+  const bool emergency = !mazda_radar_frame_acc_only(&cruise_only);
+  if (emergency && radar_info && (safety.mazda_quit_hold || safety.mazda_quit_hold_ending)) {
+    mazda_quit_hold_end_frame(stock, true, out);
+    built = true;
+  } else if (emergency) {
+    built = mazda_race_build_from(stock, op, op_age_us, out);
+  } else if (radar_info && (safety.mazda_quit_hold_ending || quiet || (safety.mazda_quit_hold && !mazda_race_allowed()))) {
+    mazda_quit_hold_end_frame(stock, false, out);
+    built = true;
+  } else {
+    const CANPacket_t frame = mazda_quit_hold_frame(stock);
+    built = mazda_race_build_from(&frame, op, op_age_us, out);
+    if (built) {
+      // moved from the radar's own sum, as in mazda_race_build_from
+      out->data[7] = (uint8_t)(((uint32_t)out->data[7] + (uint32_t)mazda_crz_info_checksum(frame.data) -
+                                (uint32_t)mazda_crz_info_checksum(stock->data)) & 0xFFU);
+    }
+  }
+  return built;
 }
 
 // The PX2G reads CRZ_INFO every 20 ms, on the tick of its 1 ms timer that ends a main-loop wait.

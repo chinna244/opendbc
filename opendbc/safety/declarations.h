@@ -450,6 +450,14 @@ typedef struct {
   bool mazda_acc_armed;               // live cruise arming from PEDALS (carstate mrcc_armed_raw)
   uint32_t mazda_engage_btn_frames;   // radar teardown: CRZ_BTNS frames since the last SET/RES press
   uint32_t mazda_main_off_samples;    // radar teardown: PEDALS samples with both cruise bits low
+  // the radar race's radar-quit hold (mazda_race.h)
+  bool mazda_quit_hold;               // the radar ended cruise by itself; the race keeps the PCM in cruise
+  bool mazda_quit_hold_ending;        // the hold is over and the PCM has not left cruise yet
+  uint32_t mazda_quit_hold_ts;        // the hold's end
+  bool mazda_radar_acc_active;        // the radar's last CRZ_INFO ACC_ACTIVE
+  bool mazda_pcm_acc_active;          // PEDALS ACC_ACTIVE
+  bool mazda_cruise_off_btn_seen;
+  uint32_t mazda_cruise_off_btn_ts;   // the last CANCEL or main press, the driver's or openpilot's
   // the angle EPS (mazda_angle.h, MAZDA_PARAM_ANGLE)
   uint32_t mazda_angle_fb_ts;         // last 0x6B2 that allowed DRIVE
   uint32_t mazda_angle_meas_ts;       // last 0x082 with a good checksum

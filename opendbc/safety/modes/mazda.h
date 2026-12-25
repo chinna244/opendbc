@@ -48,15 +48,20 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
     update_sample(&safety.torque_driver, torque_driver_new);
   }
 
+  if (safety_setup.mazda_radar_race) {
+    mazda_quit_hold_rx(msg);
+  }
+
   // enter controls on rising edge of ACC, exit controls on ACC off. Under the radar teardown the
   // radar's CRZ_CTRL is gone and PEDALS carries cruise (mazda_teardown_rx).
   if (!safety_setup.mazda_longitudinal && msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
-    bool cruise_engaged = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT);
+    // through a radar-quit hold the PCM, not the radar, is the cruise (mazda_race.h)
+    bool cruise_engaged = GET_BIT(msg, MAZDA_CRZ_CTRL_ACTIVE_BIT) || safety.mazda_quit_hold;
     pcm_cruise_check(cruise_engaged);
     // With the TJA button owning lateral, MRCC no longer drives the MADS main edge: its
     // falling edge would exit the panda's lateral while the software's MADS stays on.
     if (!safety_setup.mazda_tja_button) {
-      safety.acc_main_on = GET_BIT(msg, 17U);
+      safety.acc_main_on = GET_BIT(msg, 17U) || safety.mazda_quit_hold;  // a faulted radar drops it
     }
   }
 
@@ -232,6 +237,11 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     if (GET_BIT(msg, MAZDA_TJA_BUTTON_BIT)) {
       tx = false;
     }
+  }
+
+  // openpilot's own cancel ends the radar-quit hold as the driver's does (mazda_race.h)
+  if (tx && safety_setup.mazda_radar_race && msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+    mazda_quit_hold_button(msg);
   }
 
   if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_CAM) && !mazda_cam_press_tx(msg)) {

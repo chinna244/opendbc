@@ -156,6 +156,10 @@ class CarInterface(CarInterfaceBase):
     raw, received = self.CS.cam_laneinfo_raw, False
     button_received = False
     race_accels = []
+    # The panda's radar-quit hold: a race frame in cruise in the same update as a radar frame out of it, or after one.
+    # The batch is judged whole: the race frame comes back listed ahead of the radar's own (route 0000003b t+388.70).
+    race_acc = False
+    radar_off = radar_off_any = self.CS.race_radar_off  # the radar's last frame, which may have come in the last update
     angle_fb = self.CS.angle_fb if self.CS.angle_eps else None
     own, asked = 0, False
     can_filter = self.CC.can_filter
@@ -176,10 +180,14 @@ class CarInterface(CarInterfaceBase):
           filter_events.append(filter_state)
         elif can_filter is not None and addr in FACTORY_CRUISE_ADDRS and src == FILTER_BUS:
           filter_events.append(FACTORY_CRUISE)
-        # a race frame carries the radar's ACC_ACTIVE; one without it measures the PCM's read (the panda's
+        # a race frame carries the radar's ACC_ACTIVE, or a radar-quit hold's; one without it measures the PCM's read (the panda's
         # race_cal.h, sent late on purpose) and says nothing about the race
         elif addr == 0x21B and src == 128 and len(dat) == 8 and dat[4] & 0x02:
           race_accels.append(crz_info_accel(bytes(dat)))
+          race_acc |= bool(dat[4] & 0x02)  # ACC_ACTIVE
+        elif addr == 0x21B and src == 0 and len(dat) == 8:
+          radar_off = not dat[4] & 0x02
+          radar_off_any |= radar_off
         # the angle EPS's telemetry, checked frame by frame (angle.AngleFeedback): kept out of the parser
         elif angle_fb is not None and src == 0 and addr in FB_ADDRS:
           angle_fb.add_frame(addr, bytes(dat), _t)
@@ -194,6 +202,9 @@ class CarInterface(CarInterfaceBase):
           else:
             asked = asked or camera_asks(dat)
     self.CS.race_frames_this_update = race_accels
+    race_in_cruise = race_acc and radar_off_any
+    self.CS.race_radar_off = radar_off
+    self.CS.race_in_cruise_age = 0 if race_in_cruise else self.CS.race_in_cruise_age + 1
     self.CS.cam_laneinfo_raw = raw
     self.CS.angle_own_frames = own
     self.CS.angle_asked = asked
