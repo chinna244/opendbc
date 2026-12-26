@@ -152,7 +152,7 @@ static bool mazda_fallback_uds_tx(const CANPacket_t *msg) {
 // The stand-in frames (both buses), the tracks and the static frame among them: only for a silenced radar.
 static bool mazda_fallback_stand_in(const CANPacket_t *msg) {
   const bool radar_frame = (msg->addr == MAZDA_RADAR_STATIC) || ((msg->addr >= MAZDA_RADAR_TRACK_1) && (msg->addr <= MAZDA_RADAR_TRACK_6));
-  const bool camera_copy = (msg->bus == MAZDA_CAM) && ((msg->addr == MAZDA_CRZ_INFO) || (msg->addr == MAZDA_CRZ_CTRL));
+  const bool camera_copy = (msg->bus == (unsigned char)MAZDA_CAM) && ((msg->addr == MAZDA_CRZ_INFO) || (msg->addr == MAZDA_CRZ_CTRL));
   return radar_frame || camera_copy;
 }
 
