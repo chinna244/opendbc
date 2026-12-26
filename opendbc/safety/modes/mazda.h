@@ -281,10 +281,16 @@ static bool mazda_fwd_hook(int bus_num, int addr) {
   return block_msg;
 }
 
-// With the radar live (stock longitudinal, the race) the camera's copy of CRZ_BTNS loses the driver's TJA press, so
-// the camera never arms its own TJA/CTS to co-steer with openpilot. The car side keeps the press. SAFETY.md has why.
+// With the radar live (stock longitudinal, the race without the TJA button declared) the camera's copy of CRZ_BTNS loses
+// the driver's TJA press, so the camera never arms its own TJA/CTS to co-steer with openpilot. The car side keeps the
+// press. SAFETY.md has why.
+// fork: under the race a car with the TJA button declared passes it, as the teardown does. A camera that never got it
+// runs a hands-off countdown that drops the dash's lane lines and white wheel (routes 0000007b, 0000007c); one that got the
+// press, and then openpilot's press-off, never has (0 against 61 in the local drives, all of the 0 under the teardown).
+// Its own steering stays blocked while openpilot steers, and mazda_cam_press_tx lets openpilot press its TJA back off.
 static void mazda_fwd_clear(const CANPacket_t *msg, uint8_t *clear) {
-  if (!safety_setup.mazda_longitudinal && msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+  const bool race_passes = safety_setup.mazda_radar_race && safety_setup.mazda_tja_button;
+  if (!safety_setup.mazda_longitudinal && !race_passes && msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
     clear[MAZDA_TJA_BUTTON_BIT / 8U] = (uint8_t)(1U << (MAZDA_TJA_BUTTON_BIT % 8U));
   }
 }

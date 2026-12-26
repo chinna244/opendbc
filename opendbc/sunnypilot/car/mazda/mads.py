@@ -185,9 +185,9 @@ class MadsCarController:
   def update_camera_tja(self, CC, CS):
     """Press the camera's own TJA off, on the camera bus only, while openpilot steers.
 
-    Under the radar teardown every TJA press reaches the camera (cruise on or off) so its lane-keep state
-    arms the dash lane lines; with MRCC main on a press can also latch the camera's own TJA. With the radar
-    live the panda keeps the press from the camera (mazda_fwd_clear), and this is the backup. Leave native
+    Under the radar teardown and the race every TJA press reaches the camera (cruise on or off) so its lane-keep
+    state arms the dash lane lines; with MRCC main on a press can also latch the camera's own TJA. Under stock
+    longitudinal the panda keeps the press from the camera (mazda_fwd_clear), and this is the backup. Leave native
     TJA=2 (standby) alone to preserve the camera's HUD state. Active camera TJA must not run
     alongside openpilot's steering (route 0000013b: FSC malfunction). Confirm a fresh native state
     other than 0 or 2 for CAMERA_TJA_CONFIRM_FRAMES, then send up to CAMERA_TJA_PRESS_MAX presses

@@ -1939,7 +1939,8 @@ class TestMazdaTjaMads(MazdaTjaButtonBase):
 
 class TestMazdaTjaReachesCamera(MazdaTjaButtonBase):
   """Under the radar teardown every physical TJA press reaches the camera unmodified, cruise on or off: the camera arms
-  its lane-keep display state (CAM_LANEINFO byte 3) on it. With the radar live it never does (mazda_fwd_clear). The
+  its lane-keep display state (CAM_LANEINFO byte 3) on it. fork: under the race too, on a car with the TJA button declared:
+  the press-off below needs that. With the radar live otherwise it never does (mazda_fwd_clear). The
   camera's own TJA that a press can latch is pressed off by the controller (TestMazdaCameraTjaPressOff)."""
 
   TJA_BUTTON = True
@@ -1948,10 +1949,12 @@ class TestMazdaTjaReachesCamera(MazdaTjaButtonBase):
     return self.packer.make_can_msg_safety("CRZ_BTNS", 0, {"TJA_BUTTON": tja, **over})
 
   def test_press_forwarded_by_mode_in_every_state(self):
-    for param, reaches in ((MazdaSafetyFlags.LONG | MazdaSafetyFlags.EPS_HW, True), (0, False), (RACE, False)):
+    long = MazdaSafetyFlags.LONG | MazdaSafetyFlags.EPS_HW
+    for param, tja_button, reaches in ((long, True, True), (long, False, True), (RACE, True, True), (RACE, False, False),
+                                       (0, True, False), (0, False, False)):
       for mads in (False, True):
         for acc_off, acc_active, controls in ((0, 0, False), (1, 0, False), (1, 1, True)):
-          self._init(tja_button=True, param=param)
+          self._init(tja_button=tja_button, param=param)
           self.safety.set_mads_params(mads, False, False)
           self.safety.safety_rx_hook(self.packer.make_can_msg_safety("PEDALS", 0, {"ACC_OFF": acc_off, "ACC_ACTIVE": acc_active}))
           self.safety.set_controls_allowed(controls)
@@ -1960,8 +1963,14 @@ class TestMazdaTjaReachesCamera(MazdaTjaButtonBase):
             orig = bytes(msg[0].data[0:8])
             self.assertTrue(orig[1] & 0x08)
             expect = orig if reaches else bytes([orig[0], orig[1] & ~0x08]) + orig[2:]
-            self.assertEqual(expect, fwd_rewrite(self.safety, msg), f"{param=} {mads=} {acc_off=} {acc_active=} {over=}")
+            self.assertEqual(expect, fwd_rewrite(self.safety, msg), f"{param=} {tja_button=} {mads=} {acc_off=} {acc_active=} {over=}")
           self.assertEqual(2, self.safety.safety_fwd_hook(0, 0x9d))
+
+  def test_race_frames_reach_the_camera_untouched(self):
+    # the presses of routes 0000007b and 0000007c, and every other button frame, as the wheel sent them
+    self._init(tja_button=True, param=RACE)
+    for dat in ("0009ffe400000000", "0009fff800000000", "0009ffd800000000", "0001ffd400000000"):
+      self.assertEqual(bytes.fromhex(dat), fwd_rewrite(self.safety, make_msg(0, 0x09d, 8, bytes.fromhex(dat))))
 
   def test_the_panda_still_sees_the_press(self):
     self.safety.safety_rx_hook(self._btns(False))
