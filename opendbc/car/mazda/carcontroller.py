@@ -197,6 +197,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
+    CS.steer_wanted = CC.latActive  # fork: carstate.update_steer_dropout
     can_sends = []
 
     apply_torque = 0

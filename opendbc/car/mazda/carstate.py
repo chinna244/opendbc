@@ -28,6 +28,9 @@ ANGLE_FIRST_LATCH_ALERT_FRAMES = round(CarControllerParams.ANGLE_FIRST_LATCH_ALE
 ANGLE_SELF_CLEARING_FRAMES = round(CarControllerParams.ANGLE_SELF_CLEARING_T / DT_CTRL)
 ANGLE_STOCK_GATE_FRAMES = round(CarControllerParams.ANGLE_STOCK_GATE_T / DT_CTRL)
 ANGLE_STOCK_OVERRIDE_FRAMES = round(CarControllerParams.ANGLE_STOCK_OVERRIDE_T / DT_CTRL)
+# fork: the EPS let go of a rolling car while openpilot steered it (update_steer_dropout)
+STEER_DROPOUT_FRAMES = round(CarControllerParams.STEER_DROPOUT_T / DT_CTRL)
+STEER_DROPOUT_HANDS_FRAMES = round(CarControllerParams.STEER_DROPOUT_HANDS_T / DT_CTRL)
 ANGLE_OWN_FRAME_FRAMES = round(CarControllerParams.ANGLE_OWN_FRAME_T / DT_CTRL)
 STEER_REFUSED_ALERT_FRAMES = round(CarControllerParams.STEER_REFUSED_ALERT_T / DT_CTRL)
 # The panda turned away one of our 0x243 frames this recently: the camera's frames are the ones reaching the EPS.
@@ -231,6 +234,13 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.angle_inhibit_origin_speed: float | None = None  # vEgoRaw where the stock inhibit (0x241 block / STOCK_INHIBIT) began
     self.angle_inhibit_frames = 0    # frames since it began, or since the last steeringPressed in it
     self.angle_inhibit_road_frames = 0  # frames in a row of it at the alert speed or above, not pressed
+    # fork: the EPS went to standby under openpilot's steering with the car rolling, and nobody has the wheel: card publishes it
+    # as CarStateZP.steerDropout
+    self.steer_dropout = False
+    self.steer_wanted = False           # openpilot steers (CC.latActive), from the car controller
+    self.steer_dropout_frames = 0       # frames of that standby
+    self.steer_dropout_ready = False    # the EPS has been out of standby since the car last stopped
+    self.steer_dropout_hands_age = STEER_DROPOUT_HANDS_FRAMES  # frames since a hand turned the wheel
     self.angle_at_limit = False   # the EPS has been at its torque limit for about 0.3 s (AT_LIMIT, layout 5)
     # The angle path's steerFaultTemporary and its class, for openpilot's alert choice (rev 2.5 item 6): the feedback's
     # cause while the angle path raises the fault (Cause.NONE when it raises none), and whether that fault may be shown
@@ -463,6 +473,21 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       rearmed = self.lkas_arming_frames >= LKAS_REARM_FRAMES and not self.lkas_blocked
       if rearmed or self.lkas_effective != 0:
         self.lkas_arming = False
+
+  def update_steer_dropout(self, v_ego: float, standby: bool, hands: bool) -> None:
+    """fork: the EPS drops to standby in the middle of openpilot's steering, and stays there about 3 s: when the radar ends its own
+    cruise (routes 0000003a t=68.8, 0000003c t=1019.5, 00000079 t=256.5: nobody on the wheel, and nothing told the driver; under the
+    radar race cruise goes on through it), and on a driver's override. Every start from a stop begins in standby too, by design.
+    So a standby counts once the EPS has been out of it since the last stop, for as long as openpilot wants to steer, and it is told
+    while no hand turns the wheel. An interruption only starts STEER_DROPOUT_T again."""
+    self.steer_dropout_hands_age = 0 if hands else min(self.steer_dropout_hands_age + 1, STEER_DROPOUT_HANDS_FRAMES)
+    rolling = v_ego >= CarControllerParams.STEER_DROPOUT_MIN_SPEED
+    self.steer_dropout_ready = v_ego >= CarControllerParams.STEER_DROPOUT_READY_SPEED and (self.steer_dropout_ready or not standby)
+    # the EPS's re-arm after the car's lane keep came back on has its own line (lkasArming)
+    dropped = standby and rolling and self.steer_dropout_ready and self.steer_wanted and not self.lkas_arming
+    self.steer_dropout_frames = min(self.steer_dropout_frames + 1, STEER_DROPOUT_FRAMES) if dropped else 0
+    self.steer_dropout = (self.steer_dropout_frames >= STEER_DROPOUT_FRAMES and
+                          self.steer_dropout_hands_age >= STEER_DROPOUT_HANDS_FRAMES)
 
   def update_lkas_state(self, v_ego_raw: float, lkas_request: float, steer_rate_received: bool) -> None:
     """The steer-to-zero EPS's LKAS state, from its own STEER_RATE report."""
@@ -715,6 +740,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       road = inhibit and ret.vEgoRaw >= CarControllerParams.ANGLE_UNAVAILABLE_ALERT_MIN_SPEED and not hands_on
       self.angle_inhibit_road_frames = min(self.angle_inhibit_road_frames + 1, ANGLE_STOCK_GATE_FRAMES) if road else 0
       from_stop = inhibit and self.angle_inhibit_origin_speed < CarControllerParams.ANGLE_INHIBIT_ORIGIN_SPEED
+      self.update_steer_dropout(ret.vEgoRaw, inhibit, ret.steeringPressed or hands_on)
       stock_inhibit = inhibit and (self.angle_inhibit_road_frames < ANGLE_STOCK_GATE_FRAMES if from_stop else
                                    self.angle_inhibit_frames < ANGLE_STOCK_GATE_FRAMES)
       owned = self.angle_own_age < ANGLE_OWN_FRAME_FRAMES

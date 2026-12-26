@@ -145,6 +145,13 @@ class CarControllerParams:
   ANGLE_STOCK_GATE_T = 3.5
   ANGLE_INHIBIT_ORIGIN_SPEED = 1.0  # m/s; the torque path's STEER_UNDELIVERED_ALERT_ORIGIN_SPEED until it moved to TRACK_STATE
   ANGLE_STOCK_OVERRIDE_T = 5.0
+  # fork: the EPS letting go of a rolling car openpilot steers (carstate.update_steer_dropout): told after this long, with no hand
+  # turning the wheel for STEER_DROPOUT_HANDS_T, from STEER_DROPOUT_MIN_SPEED up (the slowest on record began at 0.67 m/s, route
+  # 00000079). The EPS's own standby of a stop begins under 1 km/h: below STEER_DROPOUT_READY_SPEED the car counts as stopped.
+  STEER_DROPOUT_T = 0.1
+  STEER_DROPOUT_HANDS_T = 0.5
+  STEER_DROPOUT_READY_SPEED = 0.3  # m/s
+  STEER_DROPOUT_MIN_SPEED = 0.45  # m/s
   # steeringPressed on the angle EPS is the torque path's own rule since 2026-12-10 (carstate.py: LKAS_LIMITS.STEER_THRESHOLD,
   # 15 counts of 0x240, 5 frames), which is also Tesla's, Ford's, PSA's and VW MEB's shape. It was 0.5 s over 15 counts,
   # on the reading that hands-off runs over 15 counts last up to 0.42 s (eps_angle override/tables dist_runs.md). Those runs
