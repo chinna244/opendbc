@@ -97,7 +97,7 @@ def test_a_pair_split_across_updates_still_holds():
   s.cam_laneinfo_stale_frames = s.auto_hold_button_age = 0
   s.angle_eps = False
   ci.CS = s
-  ci.CC = SimpleNamespace(can_filter=None)
+  ci.CC = SimpleNamespace(can_filter=None, radar_fallback=None)
   s.can_filter_state = None
   off = bytes([0x01, 0xff, 0xe3, 0xff, 0xd4, 0x81, 0x09, 0xc0])
   ours = bytes([0x01, 0xff, 0xe2, 0x4c, 0x26, 0x81, 0x0a, 0x00])

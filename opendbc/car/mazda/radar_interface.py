@@ -11,6 +11,7 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, DT_CTRL, structs
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.mazda.values import DBC
+from opendbc.car.mazda.radar_fallback import ACK, RADAR_RESP_ADDR, STRAY_FRAMES
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
 # Six tracks arrive on 0x361-0x366 at RADAR_HZ. 0x361-0x364 carry moving objects. 0x365 and 0x366
@@ -49,12 +50,20 @@ class RadarInterface(RadarInterfaceBase):
     self.rcp = None if CP.radarUnavailable else _create_radar_can_parser(CP.carFingerprint)
     # fork: the radar stays online behind the Smart CAN Filter, and a lost one falls back to the camera's leads
     self.camera_fallback = bool(CP_SP.flags & MazdaFlagsSP.CAN_FILTER)
+    # fork: under the race the same from the radar's answer to the race's fallback (radar_fallback.py) on
+    self.race_fallback = bool(CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK)
     self.silent_frames = 0
+    self.fallback_frames = 0  # reads since the radar's answer
 
   def update(self, can_strings):
+    if self.race_fallback and not self.camera_fallback:
+      self.camera_fallback = any(addr == RADAR_RESP_ADDR and src == 0 and bytes(dat[:3]) == ACK
+                                 for _, frames in can_strings for addr, dat, src in frames)
+      self.silent_frames = self.fallback_frames = 0
     if self.rcp is None or not self.camera_fallback:
       return super().update(can_strings)
 
+    self.fallback_frames += 1
     self.updated_messages.update(self.rcp.update(can_strings))
     if self.trigger_msg not in self.updated_messages:
       self.silent_frames += 1
@@ -65,6 +74,9 @@ class RadarInterface(RadarInterfaceBase):
     self.silent_frames = 0
     rr = self._update(self.rcp, self.updated_messages)
     self.updated_messages.clear()
+    # a burst already on its way at the answer is not the radar's return (one in 11 of 143 recorded answers had one)
+    if self.race_fallback and self.fallback_frames > STRAY_FRAMES and not rr.errors.radarUnavailableTemporary:
+      self.camera_fallback = False  # the radar is back, and the race with it: a loss is a CAN error again
     return rr
 
   def _lost(self):

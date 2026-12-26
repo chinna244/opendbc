@@ -13,6 +13,7 @@ from opendbc.car.mazda.angle import AngleSender
 from opendbc.car.mazda.auto_hold import AutoHoldPress
 from opendbc.car.mazda.can_filter import CanFilterSession
 from opendbc.car.mazda.longitudinal import AccelShaper, GasTapStop, LeadIcon, StandstillHold
+from opendbc.car.mazda.radar_fallback import FallbackState, RadarFallback
 from opendbc.car.mazda.radar_session import RadarSessionManager, RadarSessionState
 from opendbc.car.mazda.values import CarControllerParams, Buttons, MazdaFlags, radar_race, radar_teardown
 
@@ -146,6 +147,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.radar_session = RadarSessionManager()
     # fork: the Smart CAN Filter keeps the radar online in place of the UDS takeover (MazdaFlagsSP.CAN_FILTER)
     self.can_filter = CanFilterSession() if self.radar_teardown and CP_SP.flags & MazdaFlagsSP.CAN_FILTER else None
+    # fork: the race handing over to the teardown on a radar fault (MazdaFlagsSP.RADAR_FALLBACK)
+    self.radar_fallback = RadarFallback() if self.radar_race and CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK else None
     self.auto_hold = AutoHoldPress() if CP_SP.flags & MazdaFlagsSP.AUTO_HOLD else None
     self.cruise_requested = False  # latched for the drive on the first SET/RES press
     # nothing asked for yet: no "remain parked" banner before the first controls frame either
@@ -168,6 +171,29 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.dash_warning_on_bus = False
     # The angle EPS (angle.py): 0x243 carries M1 angle frames only, never a torque request.
     self.angle_sender = AngleSender() if CP.flags & MazdaFlags.ANGLE_EPS else None
+
+  def enter_radar_fallback(self) -> None:
+    """fork: the radar was silenced from the race (radar_fallback.py): the teardown's code from this frame."""
+    self.radar_teardown, self.radar_race = True, False
+    self.accel_shaper.set_race(False)
+    self.standstill_hold.commit_stop = False
+    self.gas_tap_stop = GasTapStop()
+    self.radar_session.adopt_silenced()
+    self.radar_session_prev = RadarSessionState.SILENCED
+    self.radar_off_prev = True
+    self.radar_silenced_frames = 0
+    self.radar_restart_frames = self.radar_warmup_frames = 0
+    self.cruise_requested = True
+    self.cruise_request_frames = 0
+    self.car_cruise_used = self.cruise_off_handback = self.handback_by_driver = self.main_seen_on = False
+
+  def leave_radar_fallback(self) -> None:
+    """fork: stock traffic is back after the driver's hand-back: the race again."""
+    self.radar_teardown, self.radar_race = False, True
+    self.accel_shaper.set_race(True)
+    self.standstill_hold.commit_stop = True
+    self.radar_session.adopt_stock()
+    self.radar_fallback.radar_back()
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
@@ -262,6 +288,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     if self.auto_hold is not None:
       can_sends.extend(self.auto_hold.update(CS))
 
+    if self.radar_fallback is not None:
+      can_sends.extend(self.radar_fallback.update(CC, CS, self.packer, self.CP, self.frame, self.accel_last, self.mrcc_undo_pending))
+
     self.apply_torque_last = apply_torque
     settled = eps_model.steady_delivered(apply_torque, speed_kph)
     self.command_last = settled * fade if boosting else settled
@@ -283,9 +312,11 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       can_sends.append(mazdacan.create_angle_control(self.packer, self.frame, mode, angle_target))
 
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
-    # the wheel's press pattern owns the counter stream until release.
+    # the wheel's press pattern owns the counter stream until release. Under a radar-quit hold the car still steps its set
+    # speed on a press (route 00000076 t+214 to t+230.6), so ICBM goes on.
     icbm_suppress = (CC.cruiseControl.cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
-                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold or CS.quit_hold_orphan)
+                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold_orphan or
+                     (self.radar_fallback is not None and (self.radar_fallback.episode or self.radar_fallback.restoring_speed)))
     if not icbm_suppress:
       can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame, self.last_button_frame))
 
@@ -363,9 +394,14 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     """The radar's own functions, AEB with them, off or not yet counted as back: programming
     requested, silenced, mid hand-back, or within RADAR_RESTART_FRAMES of one. card publishes it
     for the UI's AEB-off marker and the "AEB on" line."""
-    if not self.radar_teardown or self.can_filter is not None:
+    if self.can_filter is not None or not (self.radar_teardown or self.radar_fallback is not None):
       return False
     return self.radar_off_prev or self.radar_restart_frames > 0
+
+  @property
+  def radar_fallback_alert(self) -> str:
+    """fork: what the race's fallback tells the driver; card publishes it."""
+    return str(self.radar_fallback.alert) if self.radar_fallback is not None else "none"
 
   @property
   def stock_ecu_lost(self) -> bool:
@@ -449,7 +485,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
         # at the next stop. A held radar is the 5 s hold's, below.
         self.cruise_requested = False
         self.cruise_request_frames = 0
-      elif self.radar_silenced_frames > RADAR_HANDBACK_HOLD_FRAMES and not self.cruise_off_handback:
+      elif self.radar_silenced_frames > RADAR_HANDBACK_HOLD_FRAMES and not self.cruise_off_handback and \
+           not (self.radar_fallback is not None and self.radar_fallback.car_dropped_main):
         self.cruise_off_handback = True
         self.cruise_requested = False
         self.cruise_request_frames = 0
@@ -479,6 +516,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # Continue synthetic radar frames through hand-back to avoid a camera-visible gap.
       radar_master = self.radar_session.replacement_active
       self._track_radar_session(session_state, CS, CC_SP)
+      if self.radar_fallback is not None and session_state == RadarSessionState.STOCK and not CC_SP.stockEcuHandBack:
+        CS.leave_radar_fallback()
+        self.leave_radar_fallback()
 
       if self.radar_session.diagnostic_message is not None:
         can_sends.append(self.radar_session.diagnostic_message)
@@ -611,8 +651,12 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # copy carries it only while that frame does, so the radar's frames and the copies agree and the dash does not
     # flicker (mazda_shadow_build ORs it in only while lateral is allowed). A change goes out at once.
     lkas_white = self.mads_white_hud_on_bus
+    if self.radar_race:
+      self.radar_restart_frames = max(self.radar_restart_frames - 1, 0)  # fork: back from the fallback, its AEB restarting
     white_changed = lkas_white != self.race_white_requested
-    if self.radar_race and ((lkas_white and self.frame % CarControllerParams.WHITE_STEP == 0) or white_changed):
+    # fork: not once the radar was asked to go silent: past its answer this frame would reach the car as sent, cruise bits clear
+    asked = self.radar_fallback is not None and self.radar_fallback.state != FallbackState.IDLE
+    if self.radar_race and not asked and ((lkas_white and self.frame % CarControllerParams.WHITE_STEP == 0) or white_changed):
       can_sends.append(mazdacan.create_white_request(self.packer, lkas_white))
       self.race_white_requested = lkas_white
     if long_active and self.frame % CarControllerParams.LONG_STEP == 0:
@@ -620,7 +664,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel,
                                                      stopping=sm.stop_bits or (gas_tap_stop and CS.radar_hold),
                                                      resume_unlatching=sm.resume_unlatching and not brake_first,
-                                                     brake_first=brake_first))
+                                                     brake_first=brake_first and not asked))
       self.long_counter += 1
     elif CC_SP.raceReadMeasure and not CS.radar_acc_active and CS.out.standstill and self.frame % CarControllerParams.LONG_STEP == 0:
       can_sends.append(mazdacan.create_read_request(self.packer, self.long_counter, mazdacan.race_read_wave(self.race_read_requests)))

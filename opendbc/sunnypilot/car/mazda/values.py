@@ -17,6 +17,11 @@ class MazdaSafetyFlagsSP:
   CAN_FILTER = 2
   # Auto Hold's button (0x203) may be pressed while the car reports it off (opendbc/car/mazda/auto_hold.py).
   AUTO_HOLD = 4
+  # fork: under the radar race a faulted radar may be silenced and stood in for (opendbc/car/mazda/radar_fallback.py).
+  RADAR_FALLBACK = 8
+  # fork: under the radar race the panda holds the bus only for a command the PCM may not have, on one that ignores a repeated
+  # counter (safety/modes/mazda_race.h).
+  RACE_HOLD_ON_CHANGE = 16
 
 
 class MazdaFlagsSP(IntFlag):
@@ -36,3 +41,5 @@ class MazdaFlagsSP(IntFlag):
   # fork: the radar teardown through the Smart CAN Filter, an inline board that keeps the radar online
   # (opendbc/car/mazda/can_filter.py): no UDS takeover, and the radar's tracks feed radard. 64: 4 is upstream's.
   CAN_FILTER = 64
+  # fork: the radar race hands over to the radar teardown when the radar faults (opendbc/car/mazda/radar_fallback.py).
+  RADAR_FALLBACK = 256

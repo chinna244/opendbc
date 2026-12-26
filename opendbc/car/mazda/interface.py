@@ -31,6 +31,7 @@ class CarInterface(CarInterfaceBase):
     self.CS.radar_session = self.CC.radar_session
     # fork: the Smart CAN Filter's session likewise (None without the filter)
     self.CS.can_filter = self.CC.can_filter
+    self.CS.radar_fallback = self.CC.radar_fallback
 
   @staticmethod
   def configure_torque_tune(candidate, tune, steering_angle_deadzone_deg=0.0):
@@ -214,4 +215,7 @@ class CarInterface(CarInterfaceBase):
       self.CS.can_filter_state = filter_state
       self.CS.can_filter_age = 0 if filter_received else self.CS.can_filter_age + 1
       can_filter.receive(filter_events, self.CS.can_filter_age)
+    if self.CC.radar_fallback is not None and self.CC.radar_fallback.receive(can_packets):
+      self.CS.enter_radar_fallback(self.can_parsers[Bus.pt])
+      self.CC.enter_radar_fallback()
     return super().update(can_packets)

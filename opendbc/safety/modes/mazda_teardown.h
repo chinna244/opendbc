@@ -79,7 +79,7 @@ static void mazda_teardown_rx(const CANPacket_t *msg) {
     }
   }
 
-  if (msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
+  if (safety_setup.mazda_longitudinal && msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
     // the radar teardown keeps develop's reading: any pedal is a press
     safety.gas_pressed = (msg->data[4] | (msg->data[5] & 0xF0U)) != 0U;
   }

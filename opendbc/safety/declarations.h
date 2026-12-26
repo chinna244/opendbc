@@ -233,7 +233,8 @@ typedef struct {
 // (the panda's race_bus_hold.h).
 // The panda can also measure the read outright (its race_cal.h) on frames the receiver does not act on: race_idle says
 // whether the sender's frame is one, and openpilot's request for those is its own kind (the mode's tx rule).
-// A mode's slot is fixed when the mode is set, and checked then (safety.h race_slot_checked).
+// A mode's slot is fixed when the mode is set, and checked then (safety.h race_slot_checked). The mode may withdraw it, and
+// offer the same one again, by returning NULL from race_slot.
 typedef struct {
   uint32_t addr;
   uint8_t bus;
@@ -250,6 +251,12 @@ typedef struct {
   uint32_t read_us[RACE_READS];  // where the read can fall, this long before the beacon's start; [0] is inside the burst, 0 ends the list
   uint32_t keep_addrs[RACE_KEEPS];  // standard IDs a hold waits for rather than hold back; 0 ends the list
   bool probe;              // raced with no bus hold, for the parked test that finds the read
+  // fork, for a receiver that ignores a repeat: a hold timed to its read runs only while what it may have is further than this
+  // from openpilot's newest request (0: every cycle), by the mode's value() of a frame, or not same() in the rest of it
+  int32_t hold_on_change;
+  int32_t (*value)(const CANPacket_t *msg);
+  bool (*same)(const CANPacket_t *a, const CANPacket_t *b);
+  uint32_t read_alt_us;    // it may read this far from its measured read as well, half the period; 0: it has the one
 } RaceSlot;
 
 // A stock frame with no counter cannot be raced: every frame is taken. The panda instead sends its own copy right after each
@@ -458,6 +465,18 @@ typedef struct {
   bool mazda_pcm_acc_active;          // PEDALS ACC_ACTIVE
   bool mazda_cruise_off_btn_seen;
   uint32_t mazda_cruise_off_btn_ts;   // the last CANCEL or main press, the driver's or openpilot's
+  // fork: the race's fallback on a radar fault (mazda_fallback.h)
+  bool mazda_radar_off;               // the radar acknowledged the programming session; openpilot stands in for it
+  uint32_t mazda_radar_off_ts;
+  bool mazda_fb_fault_seen;           // the radar's last CRZ_CTRL showed its fault
+  bool mazda_fb_fault;                // a fault that came while controls were allowed
+  uint32_t mazda_fb_fault_ts;
+  bool mazda_fb_ended;                // the driver braked, cancelled or turned main off since
+  bool mazda_fb_touched;              // the driver pressed the gas or any other button since
+  bool mazda_fb_requested;            // the programming session was asked for and is not answered yet
+  uint32_t mazda_fb_request_ts;
+  uint32_t mazda_fb_main_count;       // openpilot's own main and SET presses for this fault
+  uint32_t mazda_fb_set_count;
   // the angle EPS (mazda_angle.h, MAZDA_PARAM_ANGLE)
   uint32_t mazda_angle_fb_ts;         // last 0x6B2 that allowed DRIVE
   uint32_t mazda_angle_meas_ts;       // last 0x082 with a good checksum
@@ -567,6 +586,9 @@ typedef struct {
   bool mazda_auto_hold;  // the Auto Hold press (0x203) may be sent
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only
   bool mazda_can_filter;  // radar-teardown longitudinal through the Smart CAN Filter: no UDS, the radar stays online
+  bool mazda_race_hold_on_change;  // the race's timed holds run only for a command the PCM may not have (mazda_race.h)
+  bool mazda_radar_fallback;  // the radar race may silence a faulted radar and stand in for it (mazda_fallback.h)
+  int mazda_race_rx_checks_len;  // the race's rx checks with the radar's own, which are the last ones
 } SafetySetup;
 
 typedef struct {

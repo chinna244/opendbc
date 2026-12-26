@@ -3,6 +3,7 @@
 
 #include "opendbc/safety/modes/mazda_common.h"
 #include "opendbc/safety/modes/mazda_angle.h"
+#include "opendbc/safety/modes/mazda_fallback.h"
 
 // What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD), the camera-only TJA
 // press-off (MAZDA_PARAM_SP_TJA_BUTTON), the Smart CAN Filter (MAZDA_PARAM_SP_CAN_FILTER), the tire pressure reads and
@@ -153,6 +154,7 @@ static void mazda_rx_unchecked(const CANPacket_t *msg) {
       safety.mazda_auto_hold_status_ts = safety_ts;
     }
   }
+  mazda_fallback_rx_unchecked(msg);
   mazda_angle_rx_unchecked(msg);
 }
 

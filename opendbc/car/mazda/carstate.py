@@ -169,6 +169,14 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.can_filter = None
     self.can_filter_state: int | None = None
     self.can_filter_age = CAN_FILTER_FRESH_FRAMES
+    # the controller's RadarFallback, shared by CarInterface (None without it), and PEDALS' own cruise bit
+    self.radar_fallback = None
+    self.wheel_main = self.wheel_tja = False
+    self.crz_speed = 0.  # the car's own held speed, m/s
+    self.pt_parser = None
+    self.pcm_active = False
+    # the radar teardown keeps develop's reading of the pedal (any is a press), the race's fallback keeps the race's
+    self.any_gas_is_press = self.radar_teardown
     self.cruise_enabled_blocked = True
     self.stock_radar_silent_frames = 0
     self.stock_radar_seen = False
@@ -251,6 +259,39 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     guard = STOCK_RADAR_ACK_GUARD_FRAMES if self.radar_programming_acked else STOCK_RADAR_GUARD_FRAMES
     return self.radar_bus_healthy and self.stock_radar_silent_frames >= guard
 
+  def enter_radar_fallback(self, cp) -> None:
+    """fork: the radar acknowledged going silent under the race (radar_fallback.py): cruise state as under the teardown from
+    this read, with the PCM's engagement carried over and the radar owned."""
+    self.radar_teardown = True
+    self.quit_hold = self.quit_hold_confirmed = self.quit_hold_orphan = False
+    self.quit_hold_wait = 0
+    self.radar_hold = self.radar_acc_active = False
+    self.race_lost_cause = "none"
+    self.gap_bars = 0  # the distance setting is openpilot's from here
+    self.stock_radar_seen = self.radar_was_silenced = True
+    self.cruise_enabled_blocked = False
+    self.main_off_samples = 0
+    self._radar_frames_expected(cp, False)
+
+  def leave_radar_fallback(self) -> None:
+    """fork: the live radar is the car's again."""
+    self.radar_teardown = self.radar_was_silenced = self.radar_owned = False
+    self.race_accels.clear()
+    self.radar_accels.clear()
+    self.race_radar_taken.clear()
+    self.race_stale_frames = self.race_settled_frames = 0
+    self.race_echo_stale = False
+    if self.pt_parser is not None:
+      self._radar_frames_expected(self.pt_parser, True)
+
+  def _radar_frames_expected(self, cp, expected: bool) -> None:
+    self.pt_parser = cp
+    for name in ("CRZ_INFO", "CRZ_CTRL"):
+      _ = cp.vl[name]
+      state = cp.message_states[cp.dbc.name_to_msg[name].address]
+      state.ignore_alive = not expected
+      state.counter_fail = 0
+
   def update_teardown(self, ret, cp, cp_cam, cam_laneinfo_fresh: bool) -> None:
     """Cruise state under the radar teardown, from PEDALS: the radar's CRZ_CTRL is gone (ours is not
     read back). Main follows arming and falls after MAIN_OFF_DEBOUNCE_SAMPLES both-low samples, brake
@@ -285,6 +326,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       # A missing vehicle bus is not proof of a silenced radar. Restart the observation
       # guard on recovery instead of adopting an outage accumulated while disconnected.
       self.stock_radar_silent_frames = STOCK_RADAR_ALIVE_FRAMES
+    if self.radar_fallback is not None and self.radar_fallback.stray:
+      # it acknowledged: a frame of its own just after was already on its way
+      self.stock_radar_silent_frames = STOCK_RADAR_GUARD_FRAMES
 
     # Validate single-frame session refusals; firmware-query ISO-TP fragments and unrelated
     # service replies must not change session state.
@@ -492,12 +536,13 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     ret.steeringRateDeg = cp.vl["STEER_RATE"]["STEER_ANGLE_RATE"]
 
     ret.brakePressed = cp.vl["PEDALS"]["BRAKE_ON"] == 1
+    self.pcm_active = cp.vl["PEDALS"]["ACC_ACTIVE"] == 1
 
     ret.seatbeltUnlatched = cp.vl["SEATBELT"]["DRIVER_SEATBELT"] == 0
     ret.doorOpen = any([cp.vl["DOORS"]["FL"], cp.vl["DOORS"]["FR"],
                         cp.vl["DOORS"]["BL"], cp.vl["DOORS"]["BR"]])
 
-    if self.radar_teardown:
+    if self.any_gas_is_press:
       # the radar teardown keeps develop's reading, as the panda does: any pedal is a press
       ret.gasPressed = cp.vl["ENGINE_DATA"]["PEDAL_GAS"] > 0
     else:
@@ -592,7 +637,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
         ret.cruiseState.standstill = cp.vl["PEDALS"]["STANDSTILL"] == 1
     # CRZ_SPEED is the held speed; an Oceania cluster displays it over-read, so the dash number the
     # buttons step and ICBM reads is published separately (MazdaFlagsSP.OCEANIA_CLUSTER).
-    ret.cruiseState.speed = cp.vl["CRZ_EVENTS"]["CRZ_SPEED"] * CV.KPH_TO_MS
+    self.crz_speed = ret.cruiseState.speed = cp.vl["CRZ_EVENTS"]["CRZ_SPEED"] * CV.KPH_TO_MS
+    if self.radar_fallback is not None and self.radar_fallback.held_speed is not None:
+      ret.cruiseState.speed = self.radar_fallback.held_speed  # fork: the driver's, until the car's is back at it
     if self.CP_SP.flags & MazdaFlagsSP.OCEANIA_CLUSTER and ret.cruiseState.speed > 0:
       ret.cruiseState.speedCluster = (cp.vl["CRZ_EVENTS"]["CRZ_SPEED"] / 0.98 + 1.) * CV.KPH_TO_MS
 
@@ -708,6 +755,9 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
 
     btns = cp.vl["CRZ_BTNS"]
     self.crz_btns_counter = btns["CTR"]
+    # fork: as the panda reads them (mazda_fallback.h), on any car: tja_button and mrcc_button read 0 with no TJA button declared
+    self.wheel_main = any(btns[s] == 1 for s in ("BIT1_INV", "MODE_X", "MODE_Y"))
+    self.wheel_tja = btns["TJA_BUTTON"] == 1
 
     # camera signals
     self.cam_lkas = cp_cam.vl["CAM_LKAS"]
@@ -784,6 +834,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       # The DSC's cruise-brake status only shapes the brake release, so it never gates canValid.
       pt_messages.append(("NEW_MSG_33", float("nan")))
     if radar_race(CP):
+      # fork: the radar's answer to the fallback's session request
+      pt_messages.append(("RADAR_UDS_RESPONSE", float("nan")))
       # The accelerometer feeds only the logged coast line's grade, so it never gates canValid.
       pt_messages.append(("BRAKE", float("nan")))
     cam_messages = [

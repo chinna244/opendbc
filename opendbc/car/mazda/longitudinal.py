@@ -248,11 +248,7 @@ class AccelShaper:
   """
 
   def __init__(self, race: bool = False):
-    self.race = race
-    # The brake release's ceiling: by speed under the race, the teardown's fixed one at any speed.
-    self.brake_release_top = (CarControllerParams.ACCEL_BRAKE_RELEASE_BP, CarControllerParams.ACCEL_BRAKE_RELEASE_V) if race else \
-                             ([0.], [CarControllerParams.ACCEL_BRAKE_RELEASE_MAX])
-    self.brake_release_bound = BRAKE_RELEASE_FRAMES_RACE if race else BRAKE_RELEASE_FRAMES
+    self.set_race(race)
     self.release_ramp: float | None = None
     self.breakaway_frames = 0
     self.gear = 0  # last forward gear seen
@@ -280,6 +276,14 @@ class AccelShaper:
     self.brake_release_frames = 0  # frames of the current brake release attempt
     # Race: the command the brake release lifted last frame, which the plan's own shaping continues from.
     self.brake_release_base: float | None = None
+
+  def set_race(self, race: bool) -> None:
+    """fork: also mid-drive, when the race hands over to the teardown (radar_fallback.py). The command's history stays."""
+    self.race = race
+    # The brake release's ceiling: by speed under the race, the teardown's fixed one at any speed.
+    self.brake_release_top = (CarControllerParams.ACCEL_BRAKE_RELEASE_BP, CarControllerParams.ACCEL_BRAKE_RELEASE_V) if race else \
+                             ([0.], [CarControllerParams.ACCEL_BRAKE_RELEASE_MAX])
+    self.brake_release_bound = BRAKE_RELEASE_FRAMES_RACE if race else BRAKE_RELEASE_FRAMES
 
   def _update_gear(self, gear_box: int, v_ego: float) -> None:
     if self.upshift_hold_frames > 0:

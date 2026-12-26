@@ -471,12 +471,21 @@ bool safety_tx_hook(CANPacket_t *msg) {
   return allowed;
 }
 
+// The slot checked when the mode was set, while the mode still offers it.
+static const RaceSlot *race_slot_copy(void) {
+  const RaceSlot *slot = safety_setup.race_slot;
+  if ((slot != NULL) && (safety_setup.current_hooks->race_slot() != slot)) {
+    slot = NULL;
+  }
+  return slot;
+}
+
 // The current mode's race slot, or NULL; both copies must offer the same one.
 const RaceSlot *safety_race_slot(void) {
   current_copy = &safety_b;
-  const RaceSlot *slot_b = safety_setup.race_slot;
+  const RaceSlot *slot_b = race_slot_copy();
   current_copy = &safety_a;
-  const RaceSlot *slot = safety_setup.race_slot;
+  const RaceSlot *slot = race_slot_copy();
   const bool same = (slot == slot_b);
   (void)safety_redundancy_check(same);
   return same ? slot : NULL;
@@ -485,7 +494,7 @@ const RaceSlot *safety_race_slot(void) {
 // A mode that offers a slot provides race_build.
 static bool race_build_copy(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
   bool built = false;
-  if ((safety_setup.race_slot != NULL) && !safety.relay_malfunction) {
+  if ((race_slot_copy() != NULL) && !safety.relay_malfunction) {
     built = safety_setup.current_hooks->race_build(stock, op, op_age_us, out);
   }
   return built;

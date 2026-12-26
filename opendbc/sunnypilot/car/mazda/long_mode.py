@@ -9,7 +9,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from opendbc.car import Bus, structs
-from opendbc.car.mazda.values import CAR, DBC, RACE_PLATFORMS, MazdaFlags, MazdaSafetyFlags, long_capable, race_denied
+from opendbc.car.mazda.values import CAR, DBC, RACE_PLATFORMS, MazdaFlags, MazdaSafetyFlags, long_capable, race_denied, radar_race
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 
 # How openpilot longitudinal takes a Mazda, settled at car start. Two ways to do it: the radar race (the panda
@@ -112,6 +112,25 @@ def apply_can_filter(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_d
   # The radar stays online behind the board, so its tracks (0x361-0x366) feed radard again. The G46L never publishes
   # them and stays vision-only.
   CP.radarUnavailable = Bus.radar not in DBC[CP.carFingerprint] or bool(CP.flags & MazdaFlags.G46L_RADAR)
+
+
+def apply_radar_fallback(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> None:
+  """fork: the race hands over to the radar teardown when the radar faults (car/mazda/radar_fallback.py), on the CX-5 2022,
+  whose radar's fault bit and answer to the takeover are on record. Runs after apply_long_mode."""
+  if radar_race(CP) and CP.carFingerprint == CAR.MAZDA_CX5_2022:
+    CP_SP.flags |= MazdaFlagsSP.RADAR_FALLBACK.value
+    CP_SP.safetyParam |= MazdaSafetyFlagsSP.RADAR_FALLBACK
+
+
+# fork: engine parts seen to ignore the radar's repeated frame, by their echo (route 00000076 t+138.8)
+IGNORES_REPEATS = (b"PW67-188K2",)
+
+
+def apply_race_hold(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> None:
+  """fork: the race's bus holds run only for a command the engine may not have, on a part that ignores a repeat. Runs after
+  apply_long_mode."""
+  if radar_race(CP) and any(fw.ecu == "engine" and bytes(fw.fwVersion).startswith(IGNORES_REPEATS) for fw in CP.carFw):
+    CP_SP.safetyParam |= MazdaSafetyFlagsSP.RACE_HOLD_ON_CHANGE
 
 
 def _int(value) -> int:

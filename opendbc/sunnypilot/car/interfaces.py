@@ -27,6 +27,7 @@ from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 from opendbc.sunnypilot.car.mazda.angle_mode import car_fw_for_params as mazda_car_fw_for_params, v6_angle_mode_off as mazda_v6_angle_mode_off
 from opendbc.car.mazda.values import DBC as MAZDA_DBC
 from opendbc.sunnypilot.car.mazda.long_mode import LongOffer, apply_can_filter as mazda_apply_can_filter, apply_long_mode as mazda_apply_long_mode, \
+  apply_radar_fallback as mazda_apply_radar_fallback, apply_race_hold as mazda_apply_race_hold, \
   car_long_offer as mazda_long_offer, long_on as mazda_long_on
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP, MazdaSafetyFlagsSP
 from opendbc.sunnypilot.car.rivian.values import RivianFlagsSP
@@ -261,6 +262,10 @@ def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
     mazda_apply_long_mode(CP, params_dict)
     # fork: or the radar teardown through the Smart CAN Filter (MazdaRadarMode 2)
     mazda_apply_can_filter(CP, CP_SP, params_dict)
+    # fork: and the race hands over to the radar teardown when the radar faults
+    mazda_apply_radar_fallback(CP, CP_SP)
+    # fork: and holds the bus against the radar only for a command the engine may not have
+    mazda_apply_race_hold(CP, CP_SP)
     # fork: pressing Auto Hold is tested on the CX-5 2022 only.
     if int(params_dict.get("MazdaAutoHold", 0)) == 1 and CP.carFingerprint == MAZDA_CAR.MAZDA_CX5_2022:
       CP_SP.flags |= MazdaFlagsSP.AUTO_HOLD.value

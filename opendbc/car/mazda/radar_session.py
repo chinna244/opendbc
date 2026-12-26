@@ -66,6 +66,19 @@ class RadarSessionManager:
     # the controller's: the hand-back in flight is the driver's main-off one, its failure no cruise fault
     self.handback_by_driver = False
 
+  def adopt_silenced(self) -> None:
+    """fork: the race's fallback silenced the radar itself (radar_fallback.py): owned from this frame."""
+    self.__init__()
+    self._transition(RadarSessionState.SILENCED, "race fallback")
+    self.programming_sent = True
+    self.replacement_active = self.control_active = True
+    self.status = StockEcuState.READY
+
+  def adopt_stock(self) -> None:
+    """fork: the race has the live radar again."""
+    self.__init__()
+    self.status = StockEcuState.PARK_TO_TAKE_OVER
+
   def _transition(self, state: RadarSessionState, reason: str) -> None:
     if state != self.state:
       carlog.info({"event": "mazdaRadarSession", "from": self.state, "to": state, "reason": reason})
