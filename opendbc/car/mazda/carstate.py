@@ -10,6 +10,7 @@ from opendbc.car.mazda.angle_v6 import LawWarning, LawWatch, LimitWatch
 from opendbc.car.mazda.coast import CoastModel
 from opendbc.car.mazda.can_filter import STATUS_FRESH_FRAMES as CAN_FILTER_FRESH_FRAMES
 from opendbc.car.mazda.radar_session import RadarSessionManager
+from opendbc.car.mazda.turn_signal import TurnSignalExtend
 from opendbc.car.mazda.unasked_torque import LKAS_EFFECTIVE_MAX, LKAS_EFFECTIVE_MAX_V6, UnaskedTorque
 from opendbc.car.mazda.values import DBC, GAS_PRESSED_HOLD, GAS_PRESSED_ON, LKAS_LIMITS, CarControllerParams, MazdaFlags, radar_race, \
   radar_teardown
@@ -206,6 +207,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.auto_hold_button_raw: bytes | None = None
     self.auto_hold_button_age = 0
     self.epb_raw: bytes | None = None
+    # fork: the driver's turn signal tap, repeated through a lane change (turn_signal.py)
+    self.turn_signal = TurnSignalExtend() if CP_SP.flags & MazdaFlagsSP.TURN_SIGNAL_EXTEND else None
     # The DSC is braking for the cruise request, which holds the engine at fuel cut.
     self.friction_braking = False
     # The PCM's coast line and brake start under the race, logged only (coast.py, CarStateZP.coastModel).
@@ -546,8 +549,10 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     ret.genericToggle = bool(cp.vl["BLINK_INFO"]["HIGH_BEAMS"])
     ret.leftBlindspot = cp.vl["BSM"]["LEFT_BS_STATUS"] != 0
     ret.rightBlindspot = cp.vl["BSM"]["RIGHT_BS_STATUS"] != 0
-    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(40, cp.vl["BLINK_INFO"]["LEFT_BLINK"] == 1,
-                                                                      cp.vl["BLINK_INFO"]["RIGHT_BLINK"] == 1)
+    lamps = (cp.vl["BLINK_INFO"]["LEFT_BLINK"] == 1, cp.vl["BLINK_INFO"]["RIGHT_BLINK"] == 1)
+    ret.leftBlinker, ret.rightBlinker = self.update_blinker_from_lamp(40, *lamps)
+    if self.turn_signal is not None:
+      ret.leftBlinker, ret.rightBlinker = self.turn_signal.driver_blinkers(lamps, ret.leftBlinker, ret.rightBlinker)
 
     ret.steeringAngleDeg = cp.vl["STEER"]["STEER_ANGLE"]
     ret.steeringTorque = cp.vl["STEER_TORQUE"]["STEER_TORQUE_SENSOR"]

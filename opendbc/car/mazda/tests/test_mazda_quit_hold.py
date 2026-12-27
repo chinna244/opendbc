@@ -95,6 +95,7 @@ def test_a_pair_split_across_updates_still_holds():
   s.race_radar_off = False
   s.cam_laneinfo_raw = b""
   s.cam_laneinfo_stale_frames = s.auto_hold_button_age = 0
+  s.turn_signal = None
   s.angle_eps = False
   ci.CS = s
   ci.CC = SimpleNamespace(can_filter=None, radar_fallback=None)

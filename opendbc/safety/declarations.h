@@ -507,6 +507,15 @@ typedef struct {
   uint32_t mazda_auto_hold_count;     // frames sent in the current press
   bool mazda_auto_hold_off;           // 0x79 reports Auto Hold off
   uint32_t mazda_auto_hold_status_ts;
+  // fork: the turn signal extension (mazda_fork.h)
+  uint8_t mazda_turn_switch[8];       // the car's last 0x91, which a tap must continue
+  bool mazda_turn_switch_seen;
+  uint32_t mazda_turn_switch_ts;
+  uint8_t mazda_turn_side;            // the stalk bit of the driver's tap that may be repeated, 0 = none
+  uint32_t mazda_turn_press_ts;       // when the driver pressed it
+  uint32_t mazda_turn_burst_ts;       // the current tap's first frame
+  uint32_t mazda_turn_tx_ts;          // the last tap frame sent
+  uint32_t mazda_turn_count;          // frames sent in the current tap
 } SafetyState;
 
 typedef struct {
@@ -584,6 +593,7 @@ typedef struct {
   bool mazda_tja_button;  // declared by the driver: the TJA button owns lateral and MRCC no longer drives the main edge
   bool mazda_eps_hw;
   bool mazda_auto_hold;  // the Auto Hold press (0x203) may be sent
+  bool mazda_turn_signal;  // the driver's turn signal tap (0x91) may be repeated
   bool mazda_angle;  // the angle EPS: 0x243 carries M1 angle frames only
   bool mazda_can_filter;  // radar-teardown longitudinal through the Smart CAN Filter: no UDS, the radar stays online
   bool mazda_race_hold_on_change;  // the race's timed holds run only for a command the PCM may not have (mazda_race.h)

@@ -22,6 +22,8 @@ class MazdaSafetyFlagsSP:
   # fork: under the radar race the panda holds the bus only for a command the PCM may not have, on one that ignores a repeated
   # counter (safety/modes/mazda_race.h).
   RACE_HOLD_ON_CHANGE = 16
+  # fork: the driver's turn signal tap may be repeated through a lane change (0x91, opendbc/car/mazda/turn_signal.py).
+  TURN_SIGNAL_EXTEND = 32
 
 
 class MazdaFlagsSP(IntFlag):
@@ -43,3 +45,5 @@ class MazdaFlagsSP(IntFlag):
   CAN_FILTER = 64
   # fork: the radar race hands over to the radar teardown when the radar faults (opendbc/car/mazda/radar_fallback.py).
   RADAR_FALLBACK = 256
+  # fork: keep the driver's turn signal tap flashing until the lane change ends (opendbc/car/mazda/turn_signal.py).
+  TURN_SIGNAL_EXTEND = 512

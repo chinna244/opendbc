@@ -270,3 +270,7 @@ def _initialize_mazda(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_
     if int(params_dict.get("MazdaAutoHold", 0)) == 1 and CP.carFingerprint == MAZDA_CAR.MAZDA_CX5_2022:
       CP_SP.flags |= MazdaFlagsSP.AUTO_HOLD.value
       CP_SP.safetyParam |= MazdaSafetyFlagsSP.AUTO_HOLD
+    # fork: the stalk's frame (0x91) and how its taps flash are measured on the CX-5 2022 only.
+    if int(params_dict.get("MazdaTurnSignalExtend", 0)) == 1 and CP.carFingerprint == MAZDA_CAR.MAZDA_CX5_2022:
+      CP_SP.flags |= MazdaFlagsSP.TURN_SIGNAL_EXTEND.value
+      CP_SP.safetyParam |= MazdaSafetyFlagsSP.TURN_SIGNAL_EXTEND

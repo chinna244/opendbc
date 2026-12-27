@@ -199,3 +199,5 @@ class CarControlZP:
   # fork: the fastest longitudinalPlan.speeds over the next PLAN_SPEED_AHEAD_T s (controlsd_ext), m/s; 0 when not filled.
   # Mazda's GasTapStop takes a stop back only while the plan means to stay stopped
   planSpeedAhead: float = auto_field()
+  # fork: the car is moving over in an openpilot lane change (laneChangeStarting), not waiting for one; the side is CC's blinker
+  laneChanging: bool = auto_field()

@@ -220,6 +220,10 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
+  if (msg_matches(msg, MAZDA_TURN_SWITCH, MAZDA_MAIN) && !mazda_turn_signal_tx(msg)) {
+    tx = false;
+  }
+
   if (msg_matches(msg, MAZDA_CLUSTER_UDS, MAZDA_MAIN) && !mazda_tpms_tx(msg)) {
     tx = false;
   }
@@ -326,6 +330,7 @@ static void mazda_fwd_clear(const CANPacket_t *msg, uint8_t *clear) {
 
 #define MAZDA_FORK_TX_MSGS \
   {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false}, \
+  {MAZDA_TURN_SWITCH, 0, 8, .check_relay = false}, \
   {MAZDA_CLUSTER_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_ENGINE_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_TRANS_UDS, 0, 8, .check_relay = false}, \
@@ -430,6 +435,8 @@ static safety_config mazda_init(uint16_t param) {
   safety_setup.mazda_angle = GET_FLAG(param, MAZDA_PARAM_ANGLE);
   // fork: the Auto Hold press; its frames are read unchecked (mazda_rx_unchecked) and the press needs both fresh
   safety_setup.mazda_auto_hold = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_AUTO_HOLD);
+  // fork: the turn signal extension, read unchecked the same way
+  safety_setup.mazda_turn_signal = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_TURN_SIGNAL);
   // fork: the Smart CAN Filter only under the radar teardown
   safety_setup.mazda_can_filter = safety_setup.mazda_longitudinal &&
                                   GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_CAN_FILTER);

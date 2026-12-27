@@ -11,6 +11,7 @@ from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.mazda import eps_model, mazdacan
 from opendbc.car.mazda.angle import AngleSender
 from opendbc.car.mazda.auto_hold import AutoHoldPress
+from opendbc.car.mazda.turn_signal import LEFT, RIGHT
 from opendbc.car.mazda.can_filter import CanFilterSession
 from opendbc.car.mazda.longitudinal import AccelShaper, GasTapStop, LeadIcon, StandstillHold
 from opendbc.car.mazda.radar_fallback import FallbackState, RadarFallback
@@ -288,6 +289,12 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     if self.auto_hold is not None:
       can_sends.extend(self.auto_hold.update(CS))
+
+    if CS.turn_signal is not None:
+      change_side = None
+      if CC_SP.zoompilot.laneChanging and CC.leftBlinker != CC.rightBlinker:
+        change_side = LEFT if CC.leftBlinker else RIGHT
+      can_sends.extend(CS.turn_signal.update(CC.latActive, change_side))
 
     if self.radar_fallback is not None:
       can_sends.extend(self.radar_fallback.update(CC, CS, self.packer, self.CP, self.frame, self.accel_last, self.mrcc_undo_pending))

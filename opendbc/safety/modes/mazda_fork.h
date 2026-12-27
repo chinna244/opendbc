@@ -7,7 +7,7 @@
 
 // What only this fork adds to the Mazda mode: the Auto Hold press (MAZDA_PARAM_SP_AUTO_HOLD), the camera-only TJA
 // press-off (MAZDA_PARAM_SP_TJA_BUTTON), the Smart CAN Filter (MAZDA_PARAM_SP_CAN_FILTER), the tire pressure reads and
-// the oil and transmission temperature reads.
+// the oil and transmission temperature reads, and the turn signal extension (MAZDA_PARAM_SP_TURN_SIGNAL).
 
 // sunnypilot safety param: radar-teardown longitudinal through the Smart CAN Filter, an inline board between the radar
 // and the car (opendbc/car/mazda/can_filter.py). No UDS takeover and no stand-in radar frames: the radar stays online
@@ -38,6 +38,23 @@
 #define MAZDA_AUTO_HOLD_MAX_FRAMES 12U
 #define MAZDA_AUTO_HOLD_QUIET_US 2000000U
 #define MAZDA_AUTO_HOLD_FRESH_US 50000U
+
+// sunnypilot safety param: the driver's turn signal tap may be repeated while openpilot steers (opendbc/car/mazda/turn_signal.py).
+#define MAZDA_PARAM_SP_TURN_SIGNAL 32U
+// The turn signal stalk and hazard switch, from the car (10 Hz and on change), and its bits in byte 1.
+#define MAZDA_TURN_SWITCH 0x91U
+#define MAZDA_TURN_LEFT_MASK 0x20U
+#define MAZDA_TURN_RIGHT_MASK 0x10U
+#define MAZDA_TURN_HAZARD_MASK 0x04U
+#define MAZDA_TURN_ALL_MASK (MAZDA_TURN_LEFT_MASK | MAZDA_TURN_RIGHT_MASK | MAZDA_TURN_HAZARD_MASK)
+// How long after the driver's press it may be repeated, the longest press that is a tap and not a latched stalk, how old
+// the real frame may be, and one tap's frames, length and the quiet time before the next.
+#define MAZDA_TURN_LIMIT_US 8050000U
+#define MAZDA_TURN_TAP_US 700000U
+#define MAZDA_TURN_FRESH_US 150000U
+#define MAZDA_TURN_MAX_FRAMES 12U
+#define MAZDA_TURN_BURST_US 300000U
+#define MAZDA_TURN_QUIET_US 1000000U
 
 static bool mazda_cam_tja_press_msg_valid(const CANPacket_t *msg) {
   // Exact wheel TJA press over the idle pattern (route 00000097: 0009ffcc00000000): every other
@@ -106,6 +123,79 @@ static bool mazda_auto_hold_tx(const CANPacket_t *msg) {
   return tx;
 }
 
+// The driver's own taps (0x91, main bus). Only one made while openpilot steers may be repeated, and an opposite tap, the
+// hazards, a latched stalk or openpilot no longer steering ends it until the next.
+static void mazda_turn_signal_rx(const CANPacket_t *msg) {
+  // past the limit it is over for good: the elapsed time wraps after 71 minutes
+  if (!mazda_openpilot_controlling() ||
+      (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_press_ts) >= MAZDA_TURN_LIMIT_US)) {
+    safety.mazda_turn_side = 0U;
+  }
+  if (msg_matches(msg, MAZDA_TURN_SWITCH, MAZDA_MAIN) && (GET_LEN(msg) == 8U)) {
+    const uint8_t now = msg->data[1] & MAZDA_TURN_ALL_MASK;
+    // the first frame heard is no press: when it began is not known
+    const uint8_t last = safety.mazda_turn_switch_seen ? (safety.mazda_turn_switch[1] & MAZDA_TURN_ALL_MASK) : now;
+    if ((now == MAZDA_TURN_LEFT_MASK) || (now == MAZDA_TURN_RIGHT_MASK)) {
+      if ((last & now) == 0U) {
+        safety.mazda_turn_side = mazda_openpilot_controlling() ? now : 0U;
+        safety.mazda_turn_press_ts = safety_ts;
+      } else if ((now != safety.mazda_turn_side) ||
+                 (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_press_ts) > MAZDA_TURN_TAP_US)) {
+        safety.mazda_turn_side = 0U;
+      } else {
+      }
+    } else if (now != 0U) {
+      safety.mazda_turn_side = 0U;
+    } else {
+    }
+    for (int i = 0; i < 8; i++) {
+      safety.mazda_turn_switch[i] = msg->data[i];
+    }
+    safety.mazda_turn_switch_seen = true;
+    safety.mazda_turn_switch_ts = safety_ts;
+  }
+}
+
+// openpilot's repeat of the driver's tap: the stalk's last frame, itself with no switch on, with only the driver's side added.
+// Its counter is free (several frames follow one real one), its checksum must match.
+static bool mazda_turn_signal_msg_valid(const CANPacket_t *msg) {
+  const uint8_t *last = safety.mazda_turn_switch;
+  bool valid = (GET_LEN(msg) == 8U) && ((last[1] & MAZDA_TURN_ALL_MASK) == 0U);
+  uint32_t sum = 0U;
+  for (int i = 0; i < 8; i++) {
+    sum += msg->data[i];
+    if ((i != 1) && (i != 3) && (i != 4)) {
+      valid = valid && (msg->data[i] == last[i]);
+    }
+  }
+  return valid && (msg->data[1] == (last[1] | safety.mazda_turn_side)) && ((msg->data[3] & 0xf0U) == (last[3] & 0xf0U)) &&
+         ((sum & 0xffU) == 0x45U);
+}
+
+static bool mazda_turn_signal_tx(const CANPacket_t *msg) {
+  bool tx = true;
+  if (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_tx_ts) >= MAZDA_TURN_QUIET_US) {
+    safety.mazda_turn_count = 0U;
+  }
+  const bool in_burst = (safety.mazda_turn_count == 0U) ||
+                        ((safety.mazda_turn_count < MAZDA_TURN_MAX_FRAMES) &&
+                         (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_burst_ts) < MAZDA_TURN_BURST_US));
+  const bool driver_tap = (safety.mazda_turn_side != 0U) && mazda_openpilot_controlling() &&
+                          (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_press_ts) < MAZDA_TURN_LIMIT_US);
+  const bool fresh = safety.mazda_turn_switch_seen &&
+                     (safety_get_ts_elapsed(safety_ts, safety.mazda_turn_switch_ts) < MAZDA_TURN_FRESH_US);
+  if (safety_setup.mazda_turn_signal && driver_tap && fresh && in_burst && mazda_turn_signal_msg_valid(msg)) {
+    if (safety.mazda_turn_count == 0U) {
+      safety.mazda_turn_burst_ts = safety_ts;
+    }
+    safety.mazda_turn_count += 1U;
+    safety.mazda_turn_tx_ts = safety_ts;
+  } else {
+    tx = false;
+  }
+  return tx;
+}
+
 // openpilot's Smart CAN Filter control (0x2A0, main bus): FILTER_CTRL only, MODE/FILTER bits, reserved bytes zero. The
 // board's bootloader, softloader, reset (0x1e) and feature-save (0x1f) subcommands never pass.
 static bool mazda_can_filter_tx(const CANPacket_t *msg) {
@@ -153,6 +243,9 @@ static void mazda_rx_unchecked(const CANPacket_t *msg) {
       safety.mazda_auto_hold_off = (msg->data[3] & 0xc0U) == 0U;
       safety.mazda_auto_hold_status_ts = safety_ts;
     }
+  }
+  if (safety_setup.mazda_turn_signal) {
+    mazda_turn_signal_rx(msg);
   }
   mazda_fallback_rx_unchecked(msg);
   mazda_angle_rx_unchecked(msg);

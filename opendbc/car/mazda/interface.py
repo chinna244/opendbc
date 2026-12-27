@@ -4,6 +4,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.mazda.auto_hold import BUTTON_ADDR, BUTTON_BUS, STATUS_ADDR
+from opendbc.car.mazda.turn_signal import SENT_SRC, STALK_ADDR, STALK_BUS
 from opendbc.car.mazda.can_filter import FACTORY_CRUISE, FACTORY_CRUISE_ADDRS, FILTER_BUS, FILTER_STATE_ADDR
 from opendbc.car.mazda.carcontroller import CarController
 from opendbc.car.mazda.carstate import CarState
@@ -165,6 +166,7 @@ class CarInterface(CarInterfaceBase):
     own, asked = 0, False
     can_filter = self.CC.can_filter
     filter_state, filter_received, filter_events = self.CS.can_filter_state, False, []
+    stalk_frames, taps_out = [], 0
     for _t, frames in can_packets:
       if angle_fb is not None:
         # the newest CAN batch time: the clock AngleFeedback ages the telemetry on
@@ -176,6 +178,10 @@ class CarInterface(CarInterfaceBase):
           self.CS.auto_hold_button_raw, button_received = bytes(dat), True
         elif addr == STATUS_ADDR and src == BUTTON_BUS and len(dat) == 8:
           self.CS.epb_raw = bytes(dat)
+        elif addr == STALK_ADDR and src == STALK_BUS and len(dat) == 8:
+          stalk_frames.append(bytes(dat))
+        elif addr == STALK_ADDR and src == SENT_SRC:
+          taps_out += 1
         elif can_filter is not None and addr == FILTER_STATE_ADDR and src == FILTER_BUS and len(dat) == 8:
           filter_state, filter_received = dat[7], True
           filter_events.append(filter_state)
@@ -211,6 +217,8 @@ class CarInterface(CarInterfaceBase):
     self.CS.angle_asked = asked
     self.CS.cam_laneinfo_stale_frames = 0 if received else self.CS.cam_laneinfo_stale_frames + 1
     self.CS.auto_hold_button_age = 0 if button_received else self.CS.auto_hold_button_age + 1
+    if self.CS.turn_signal is not None:
+      self.CS.turn_signal.receive(stalk_frames, taps_out)
     if can_filter is not None:
       self.CS.can_filter_state = filter_state
       self.CS.can_filter_age = 0 if filter_received else self.CS.can_filter_age + 1
