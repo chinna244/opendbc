@@ -51,6 +51,7 @@ def _build_libsafety(release: bool = False) -> str:
 
   subprocess.check_call(['cc', '-fPIC', *cflags, '-I', root, '-c', safety_c, '-o', safety_os])
   subprocess.check_call(['cc', '-shared', safety_os, '-o', libsafety_so, *ldflags])
+  os.unlink(safety_os)
   return libsafety_so
 
 
