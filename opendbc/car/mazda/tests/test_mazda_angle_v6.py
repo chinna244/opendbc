@@ -329,11 +329,11 @@ class TestRows:
 class TestRomPair:
   def test_speeds_and_values_are_one_pair(self):
     """Nine each, speeds that rise. Stock's (every V5.x and K image) as the stock firmware has it; the raised one never under it."""
-    assert set(angle_v6.ROM_TABLES) == {"K", "R"} == {r["rom"] for r in angle_v6.V6_ROWS.values()}
+    assert set(angle_v6.ROM_TABLES) == {"K", "R", "R2"} == {r["rom"] for r in angle_v6.V6_ROWS.values()}
     assert angle_v6.ROM_TABLES["K"] == STOCK_ROM
     for axis, vals in angle_v6.ROM_TABLES.values():
       assert len(axis) == len(vals) == 9 and all(b > a for a, b in zip(axis, axis[1:], strict=False))
-    assert all(angle_v6.rom_limit(v, "R") >= angle_v6.rom_limit(v, "K") for v in range(601))
+    assert all(angle_v6.rom_limit(v, r) >= angle_v6.rom_limit(v, "K") for r in ("R", "R2") for v in range(601))
 
   def test_the_raised_table_on_stocks_speeds_is_wrong(self):
     # what the host worked out while it knew one axis for every table

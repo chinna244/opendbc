@@ -93,6 +93,7 @@ def test_a_real_image_is_known_once_its_number_is_listed(monkeypatch):
     assert fb.cal_bad and not fb.ready and fb.cause == angle.Cause.CAL_UNKNOWN
   pair, name = (angle.V6_BUILD, cal_id), angle.V6_IMAGES[0]
   monkeypatch.setattr(angle, "CAL_IDS_V6", (cal_id,))
+  monkeypatch.setattr(angle, "V6_IMAGES", (name,))
   monkeypatch.setitem(angle.FIRMWARES, pair, f"v6_{name}")
   monkeypatch.setitem(angle.V6_CLAMP, pair, angle.CLAMP_ROWS[name])
   fb = helpers._ready_fb(build=angle.V6_BUILD)

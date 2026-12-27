@@ -49,13 +49,15 @@ _CLAMP = (
   80, 80, 80, 80, 80, 80, 80,
 )
 # PLACEHOLDER with angle.V6_IMAGES: R-S1's name stands for the final image
-CLAMP_ROWS: dict[str, tuple[int, ...]] = {"R-S1": _CLAMP}
+CLAMP_ROWS: dict[str, tuple[int, ...]] = {"R-S1": _CLAMP, "R-S2": _CLAMP}
 ROM_TABLES: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
   # stock's, in every image that does not raise
   "K": ((20, 40, 60, 80, 100, 120, 160, 200, 240),
         (1724, 1724, 1552, 1379, 862, 862, 862, 862, 862)),
   "R": ((40, 80, 90, 100, 120, 160, 200, 220, 240),
         (1887, 1445, 1238, 1216, 1180, 1087, 917, 862, 862)),
+  "R2": ((40, 80, 90, 100, 120, 160, 200, 220, 240),
+        (2208, 1790, 1330, 1245, 1180, 1087, 917, 862, 862)),
 }
 STOCK_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (1724, 1379, 1120, 346, 345, 345))
 STOCK_FLOOR = 862
@@ -63,3 +65,7 @@ MON6: tuple[int, ...] = (12818, 9031, 8157, 5535, 5296, 5296)
 RAISED_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (1850, 1417, 1213, 1156, 1065, 733))
 RAISED_RATE: tuple[int, ...] = (8864, 8739, 7946, 5296, 5296, 5296)
 RAISE_END_RAW = 210
+# the local low-speed image, R-S2
+LOCAL_ROW: tuple[tuple[int, ...], tuple[int, ...]] = ((40, 80, 90, 120, 160, 240), (2208, 1750, 1280, 1156, 1065, 733))
+LOCAL_RATE: tuple[int, ...] = (8867, 8739, 7946, 5296, 5296, 5296)
+LOCAL_END_RAW = 210

@@ -28,7 +28,7 @@ from opendbc.car import DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.lateral import get_max_angle_delta_vm
 from opendbc.car.mazda import angle
-from opendbc.car.mazda.angle_v6_rows import MON6, RAISE_END_RAW, RAISED_RATE, RAISED_ROW, ROM_TABLES, STOCK_FLOOR, STOCK_ROW
+from opendbc.car.mazda.angle_v6_rows import LOCAL_END_RAW, LOCAL_RATE, LOCAL_ROW, MON6, RAISE_END_RAW, RAISED_RATE, RAISED_ROW, ROM_TABLES, STOCK_FLOOR, STOCK_ROW
 
 # ---- the cave's rows, each with its own speeds: generated (angle_v6_rows.py), never typed here ----
 RL6_CAP = MON6[0]                           # d_limit_v6's cap on the raised limiter rate, rl_q10
@@ -50,6 +50,8 @@ V6_ROWS = {
   "R-S0": {"rom": "R", "d_max": 1724, "raise_mask": 0x120, "ceil_floor": STOCK_FLOOR, "axis6": STOCK_ROW[0], "ceil6": STOCK_ROW[1], "rl6": _RL6},
   "R-S1": {"rom": "R", "d_max": 2208, "raise_mask": 0x020, "ceil_floor": STOCK_FLOOR, "axis6": RAISED_ROW[0], "ceil6": RAISED_ROW[1], "rl6": RAISED_RATE,
            "v_end": RAISE_END_RAW},
+  "R-S2": {"rom": "R2", "d_max": 2208, "raise_mask": 0x020, "ceil_floor": STOCK_FLOOR, "axis6": LOCAL_ROW[0], "ceil6": LOCAL_ROW[1], "rl6": LOCAL_RATE,
+            "v_end": LOCAL_END_RAW},
 }
 
 # ---- D02 section 5: the wheel-rate flag ----
