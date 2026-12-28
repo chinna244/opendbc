@@ -42,6 +42,7 @@ FILTER_CTRL_STEP = int(0.5 / DT_CTRL)
 STATUS_FRESH_FRAMES = int(0.5 / DT_CTRL)
 # Ownership waits this long past the ack with no radar cruise frame heard, two of their 20 ms periods.
 CONFIRM_SILENCE_FRAMES = int(0.04 / DT_CTRL)
+FACTORY_FRESH_FRAMES = int(0.1 / DT_CTRL)  # five of their periods
 # The board's own mode timeout: a mode-off unanswered this long is a failed hand-back.
 RELEASE_LIMIT_FRAMES = int(5.0 / DT_CTRL)
 # A request unconfirmed this long is given up for the drive, as the UDS takeover's attempt budget: MODE idles
@@ -58,7 +59,8 @@ class CanFilterSession:
   only once the board confirmed it and the radar's frames are gone. Losing ownership latches `failed`
   for the drive: openpilot's cruise frames stop, a MODE=0 restores the stock radar at once, and the UDS
   takeover stays off. The lifecycle's hand-back takes the same release path; the latest status heard
-  after the MODE=0 showing neither bit answers it (stock_ecu_state RESTORED).
+  after the MODE=0 showing neither bit answers it (stock_ecu_state RESTORED), or past the mode timeout, from a board that
+  says nothing, the radar's own cruise frames.
 
   CarInterface.update hands every CAN read and the status age after it to receive(), so a loss (the
   status timeout included) latches on that read even when no control frame runs in between; the controller runs update(), and carstate reads
@@ -74,6 +76,8 @@ class CanFilterSession:
     self.released = False     # the latest status after the mode-off showed the board back in passthrough
     self.mode_sent = False    # MODE went out this drive: the board may be in its mode, acked or not
     self.last_state: int | None = None
+    self.state_age = STATUS_FRESH_FRAMES
+    self.factory_age = STATUS_FRESH_FRAMES  # CAN reads since the radar's last cruise frame on the car side
 
   @property
   def releasing(self) -> bool:
@@ -93,6 +97,10 @@ class CanFilterSession:
         return StockEcuState.RESTORED
       if self.release_frames < RELEASE_LIMIT_FRAMES:
         return StockEcuState.RESTORING
+      # fork: a board in its permanent passthrough says nothing, and its mode has timed out by now: the radar's frames on the
+      # car side show it handed back
+      if self.state_age >= STATUS_FRESH_FRAMES and self.factory_age < FACTORY_FRESH_FRAMES:
+        return StockEcuState.RESTORED
       # no status all drive: no board answered, and its mode timeout has run out past the last MODE anyway
       return StockEcuState.FAILED if self.last_state is not None else StockEcuState.NOT_NEEDED
     # the board may be rewriting the radar's buttons: ours, or not yet
@@ -113,6 +121,8 @@ class CanFilterSession:
   def receive(self, events: list[int], state_age: int) -> None:
     """One CAN read's filter events in order, each a 0x2A8 status byte or FACTORY_CRUISE, and the status
     age in reads after it."""
+    self.state_age = state_age
+    self.factory_age = 0 if FACTORY_CRUISE in events else self.factory_age + 1
     for event in events:
       status = event != FACTORY_CRUISE
       if status:

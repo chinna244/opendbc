@@ -123,6 +123,14 @@ class TestMazdaFilterFallback(FilterBase):
     self.radar()
     self.assertTrue(self.tx(0x764, PROGRAMMING))
 
+  def test_a_board_that_filters_again_closes_it(self):
+    self.status(0)
+    self.assertTrue(self.tx(0x764, PROGRAMMING))
+    self.status()
+    self.assertFalse(self.tx(0x764, PROGRAMMING))
+    self.status(0x40)
+    self.assertTrue(self.tx(0x764, PROGRAMMING))
+
   def test_the_radar_is_heard_once_per_silence(self):
     self.radar()
     self.advance(1100)
@@ -258,7 +266,7 @@ class TestMazdaFilterFallback(FilterBase):
           self.buttons(dat)
         elif op == 5:
           if self.tx(0x764, PROGRAMMING):
-            self.assertTrue(now - sign < 1000 and not ended and not acked, (now, sign, ended, acked))
+            self.assertTrue(now - sign < 1000 and not ended and not acked and not owned, (now, sign, ended, acked, owned))
             asked = now
         elif op == 6:
           self.rx(pkt(0x76c, ACK))

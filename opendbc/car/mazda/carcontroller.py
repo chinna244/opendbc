@@ -157,6 +157,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     if self.can_filter is not None and CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK:
       self.radar_fallback = FilterFallback()
     self.radar_cut_off_prev = False
+    self.radar_only_cut_off = False  # radar_restart_frames runs for a radar that was cut off, not asked to go silent
     self.auto_hold = AutoHoldPress() if CP_SP.flags & MazdaFlagsSP.AUTO_HOLD else None
     self.cruise_requested = False  # latched for the drive on the first SET/RES press
     # nothing asked for yet: no "remain parked" banner before the first controls frame either
@@ -212,6 +213,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.radar_off_prev = False
     self.radar_silenced_frames = self.radar_warmup_frames = 0
     self.radar_restart_frames = RADAR_RESTART_FRAMES
+    self.radar_only_cut_off = False
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
@@ -503,7 +505,11 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       self.radar_restart_frames = max(self.radar_restart_frames - 1, 0)
       cut_off = self.radar_fallback is not None and self.radar_fallback.cut_off
       if self.radar_cut_off_prev and not cut_off:
+        self.radar_only_cut_off = self.radar_restart_frames == 0
         self.radar_restart_frames = RADAR_RESTART_FRAMES
+      # A radar that restarted withholds SET for that long: one that allows it in a frame of this read had stayed on.
+      if self.radar_only_cut_off and CS.stock_radar_seen and CS.stock_radar_silent_frames == 0 and CS.stock_set_allowed:
+        self.radar_restart_frames, self.radar_only_cut_off = 0, False
       self.radar_cut_off_prev = cut_off
     else:
       if self.filter_board is not None:

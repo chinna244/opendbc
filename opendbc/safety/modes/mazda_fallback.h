@@ -206,7 +206,8 @@ static bool mazda_fallback_uds_tx(const CANPacket_t *msg) {
   } else if ((msg->data[1] == 0x10U) && (msg->data[2] == 0x01U)) {
     tx = asked;
   } else if ((msg->data[1] == 0x10U) && (msg->data[2] == 0x02U)) {
-    tx = !safety.mazda_radar_off && !safety.mazda_fb_ended && !safety.brake_pressed && mazda_fb_since_fault(MAZDA_FB_REQUEST_US);
+    // a filter board that filters again is no reason any more
+    tx = !safety.mazda_radar_off && !safety.mazda_filter_owned && !safety.mazda_fb_ended && !safety.brake_pressed && mazda_fb_since_fault(MAZDA_FB_REQUEST_US);
     if (tx) {
       safety.mazda_fb_requested = true;
       safety.mazda_fb_request_ts = safety_ts;

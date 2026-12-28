@@ -439,6 +439,21 @@ class TestHandback:
     run(fcc, fcs, state=0, handback=True, long_active=False)
     assert fcc.stock_ecu_state == StockEcuState.RESTORED
 
+  @pytest.mark.parametrize("events,state,age,answer", [
+    ([FACTORY_CRUISE], CONFIRMED, STATUS_FRESH_FRAMES, StockEcuState.RESTORED),  # its permanent passthrough: silent
+    ([], CONFIRMED, STATUS_FRESH_FRAMES, StockEcuState.FAILED),                  # a dead board
+    ([FACTORY_CRUISE, STATE_MODE], STATE_MODE, 0, StockEcuState.FAILED),         # it says it still idles the radar's buttons
+  ])
+  def test_a_board_that_answers_nothing(self, fcc, fcs, events, state, age, answer):
+    confirm(fcc, fcs)
+    run(fcc, fcs, RELEASE_LIMIT_FRAMES - 1, state=state, age=age, events=events, handback=True)
+    assert fcc.stock_ecu_state == StockEcuState.RESTORING  # its mode may still run
+    run(fcc, fcs, 2, state=state, age=age, events=events, handback=True)
+    assert fcc.stock_ecu_state == answer
+    if answer == StockEcuState.RESTORED:
+      run(fcc, fcs, 10, state=state, age=age, events=[], handback=True)
+      assert fcc.stock_ecu_state == StockEcuState.FAILED
+
   def test_nothing_sent_has_nothing_to_hand_back(self, fcc, fcs):
     run(fcc, fcs, n=10, cruise_engaged=True)
     assert fcc.stock_ecu_state == StockEcuState.NOT_NEEDED

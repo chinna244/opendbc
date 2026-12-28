@@ -354,8 +354,9 @@ def test_the_drivers_press_in_a_second_return_stands():
   assert d.on() and d.loop.pcm.kph > 99 and d.last["set_kph"] == pytest.approx(d.loop.pcm.kph, abs=.1)
 
 
+@pytest.mark.parametrize("restarted", (True, False))
 @pytest.mark.parametrize("engaged", (True, False))
-def test_the_aeb_marker_behind_a_dead_board(engaged):
+def test_the_aeb_marker_behind_a_dead_board(engaged, restarted):
   d = FilterDrive()
   if not engaged:
     d.press(**TOUCHES["cancel"])
@@ -369,8 +370,17 @@ def test_the_aeb_marker_behind_a_dead_board(engaged):
   n = len(d.loop.log)
   d.run(500)
   assert all(x["aeb_off"] for x in d.loop.log[n:])
-  d.lose("passthrough").run(1000)
-  assert not d.last["op"] and all(x["aeb_off"] for x in d.loop.log[n:])
+  every = d.frames
+
+  def no_set():  # a radar that starts withholds SET for 12 s
+    d.fault = True
+    out = every()
+    d.fault = False
+    return out
+  if restarted:
+    d.frames = no_set
+  d.lose("passthrough").run(1000 if restarted else 5)
+  assert not d.last["op"] and all(x["aeb_off"] for x in d.loop.log[n:]) == restarted
   d.run(300)
   assert not d.last["aeb_off"]
 
@@ -381,6 +391,57 @@ def test_a_radar_without_tracks_behind_a_good_board_is_not_called_off():
   d.frames = lambda: [f for f in every() if f[0] not in range(0x361, 0x367)]  # the G46L sends none
   d.run(200)
   assert d.on() and not any(x["aeb_off"] for x in d.since())
+
+
+def test_a_silenced_radar_counts_as_starting_whatever_it_allows():
+  d = FilterDrive()
+  d.lose("passthrough").run(100)
+  assert d.fb.state == FallbackState.OFF
+  d.press(**TOUCHES["cancel"])
+  d.loop.radar_silent = False
+  n = len(d.loop.log)
+  d.run(1000)
+  assert all(x["aeb_off"] for x in d.loop.log[n:])
+
+
+def test_a_silenced_radar_cut_off_as_it_starts_is_still_starting():
+  d = FilterDrive()
+  d.lose("passthrough").run(100)
+  d.press(**TOUCHES["cancel"])
+  d.loop.radar_silent = False
+  d.run(100)
+  n = len(d.loop.log)
+  d.lose("dead").run(100)
+  d.lose("passthrough").run(900)
+  assert d.loop.CI.CS.stock_set_allowed and all(x["aeb_off"] for x in d.loop.log[n:])
+
+
+def test_a_cut_off_radar_silenced_as_it_comes_back_is_starting_after_it():
+  d = FilterDrive()
+  d.lose("dead").run(100)
+  every = d.frames
+  d.frames = lambda: [f for f in every() if f[0] != 0x21b]  # heard, and not yet whether it allows SET
+  d.lose("passthrough").run(100)
+  assert d.fb.state == FallbackState.OFF
+  d.frames = every
+  d.press(**TOUCHES["cancel"])
+  d.loop.radar_silent = False
+  n = len(d.loop.log)
+  d.run(1000)
+  assert not d.last["silent"] and all(x["aeb_off"] for x in d.loop.log[n:])
+
+
+def test_what_the_radar_allowed_before_it_was_cut_off_says_nothing():
+  d = FilterDrive()
+  d.press(**TOUCHES["cancel"])
+  d.run(100)
+  d.loop.CI.CS.stock_radar_seen = d.loop.CI.CS.stock_set_allowed = True  # from before the board filtered
+  d.lose("dead").run(100)
+  every = d.frames
+  d.frames = lambda: [f for f in every() if f[0] not in CRUISE]
+  n = len(d.loop.log)
+  d.lose("passthrough").run(300)
+  assert all(x["aeb_off"] for x in d.loop.log[n:])
 
 
 def test_a_live_radar_behind_a_lost_board_keeps_its_aeb():
