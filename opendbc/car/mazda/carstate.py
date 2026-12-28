@@ -34,6 +34,10 @@ STEER_DROPOUT_FRAMES = round(CarControllerParams.STEER_DROPOUT_T / DT_CTRL)
 STEER_DROPOUT_HANDS_FRAMES = round(CarControllerParams.STEER_DROPOUT_HANDS_T / DT_CTRL)
 ANGLE_OWN_FRAME_FRAMES = round(CarControllerParams.ANGLE_OWN_FRAME_T / DT_CTRL)
 STEER_REFUSED_ALERT_FRAMES = round(CarControllerParams.STEER_REFUSED_ALERT_T / DT_CTRL)
+# fork: a press of the LAS button is answered in the camera's line bits within 0.05 s (route 00000087--da4952f1be); its frame may
+# also come after the answer, by its 0.1 s period
+LAS_ANSWER_FRAMES = round(0.2 / DT_CTRL)
+LAS_PRESS_LATE_FRAMES = round(0.12 / DT_CTRL)
 # The panda turned away one of our 0x243 frames this recently: the camera's frames are the ones reaching the EPS.
 LKAS_TX_BLOCKED_FRAMES = 10
 # The race frames the panda sent this long ago still explain the PCM's echo (values.RACE_*).
@@ -105,6 +109,13 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # Last frame's invalidLkasSetting: with the setting off the EPS applies nothing by design and
     # its block is no fault.
     self.lkas_setting_invalid = False
+    # fork: the LAS switch behind a camera that cannot see (update_las_switch)
+    self.las_off = False
+    self.las_line_on = False
+    self.las_button_prev = False
+    self.las_button_seen = False
+    self.las_press_frames = LAS_ANSWER_FRAMES + 1
+    self.las_came_on_frames = LAS_ANSWER_FRAMES + 1
     # From the setting's return until the EPS has re-armed (update_lkas_arming); card publishes it
     # as CarStateZP.lkasArming, which keeps lateral reading disabled to the driver meanwhile.
     self.lkas_arming = False
@@ -462,6 +473,41 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.race_lost_cause = "inhibit" if inhibit else "radarTaken" if taken else "frozen" if frozen else "none"
     return inhibit or taken or frozen
 
+  def update_las_switch(self, laneinfo: dict, camera_faulted: bool, button: bool, button_received: bool) -> bool:
+    """The LAS switch, True while it is off. A camera that sees tells it as LANE_LINES 0.
+
+    fork: one that cannot see (ERR_BIT: ice, glare) sends LANE_LINES 0 either way, and its two line bits instead: both 0 is off, and
+    a press of the button turns them to both 1 for on (route 00000087--da4952f1be, 42 changes). But with the switch off, cruise or the
+    camera's own TJA coming on turns them to 1 as well, and that is not the driver's: only a press turns lane keep back on. A press the
+    bits do not answer, because cruise holds them at 1, still turned the switch over."""
+    self.las_button_seen |= button_received
+    pressed = button and not self.las_button_prev
+    self.las_button_prev = button
+    line_on = laneinfo["LINE_VISIBLE"] == 1 or laneinfo["LINE_NOT_VISIBLE"] == 1
+    came_on, went_off = line_on and not self.las_line_on, self.las_line_on and not line_on
+    self.las_line_on = line_on
+    if laneinfo["ERR_BIT"] != 1:
+      if not camera_faulted:
+        self.las_off = laneinfo["LANE_LINES"] == 0
+      self.las_press_frames = self.las_came_on_frames = LAS_ANSWER_FRAMES + 1
+      return self.las_off
+    if not self.las_button_seen:
+      self.las_off = not line_on
+      return self.las_off
+
+    self.las_press_frames = 0 if pressed else min(self.las_press_frames + 1, LAS_ANSWER_FRAMES + 1)
+    self.las_came_on_frames = 0 if came_on else min(self.las_came_on_frames + 1, LAS_ANSWER_FRAMES + 1)
+    answered = self.las_press_frames <= LAS_ANSWER_FRAMES and (went_off or self.las_came_on_frames <= LAS_PRESS_LATE_FRAMES)
+    if not line_on:
+      self.las_off = True
+    elif answered:
+      self.las_off = False
+    elif self.las_press_frames == LAS_ANSWER_FRAMES:
+      self.las_off = not self.las_off
+    if answered:
+      self.las_press_frames = self.las_came_on_frames = LAS_ANSWER_FRAMES + 1
+    return self.las_off
+
   def update_lkas_arming(self, lkas_setting_invalid: bool) -> None:
     # Armed on the setting's return (self.lkas_setting_invalid is still last frame's) until the EPS
     # lifts its re-arm block LKAS_REARM_T or more from the edge, or delivers torque first
@@ -685,7 +731,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     if len(cp_cam.vl_all["CAM_SETTINGS"]["SBS_SCBC"]) > 0:
       self.aeb_setting_off = cp_cam.vl["CAM_SETTINGS"]["SBS_SCBC"] == 1
     camera_faulted = cp_cam.vl["CAM_LANEINFO"]["ERR_BIT"] == 1 or cp_cam.vl["CAM_LKAS"]["ERR_BIT_1"] == 1
-    las_off = cam_laneinfo_fresh and cp_cam.vl["CAM_LANEINFO"]["LANE_LINES"] == 0 and not camera_faulted
+    las_off = cam_laneinfo_fresh and self.update_las_switch(cp_cam.vl["CAM_LANEINFO"], camera_faulted, cp.vl["MSG_05"]["LAS_BUTTON"] == 1,
+                                                            len(cp.vl_all["MSG_05"]["LAS_BUTTON"]) > 0)
     ret.invalidLkasSetting = las_off or not self.lkas_setting_on
     self.update_lkas_arming(ret.invalidLkasSetting)
     self.lkas_setting_invalid = ret.invalidLkasSetting
@@ -850,6 +897,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       ("CLUSTER_DISPLAY", float("nan")),
       # A body without the standstill hold never sends it a hold state, so it never gates canValid.
       ("EPB", float("nan")),
+      # fork: the LAS button, read behind a blind camera only
+      ("MSG_05", float("nan")),
     ]
     if radar_teardown(CP):
       # Do not require liveness for frames intentionally absent after radar teardown.

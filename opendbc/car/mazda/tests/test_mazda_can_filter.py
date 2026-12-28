@@ -601,6 +601,22 @@ class TestCruisingWhiteWheel:
     assert any(d == bytes.fromhex("4201000a20001040") for _, d in hud), [d.hex() for _, d in hud]
     assert all(d[3] == 0x0A for _, d in hud)
 
+  @pytest.mark.parametrize("camera,eps,off", [((1, 0), 1, False), ((0, 1), 2, False), ((1, 1), 2, False), ((0, 0), 0, False),
+                                              ((1, 1), 3, True)])
+  def test_the_eps_is_never_told_both_line_bits(self, tcc, fcs, camera, eps, off):
+    # CRZ_CTRL byte 0 bits 0-1: the EPS leaves its lane-keep-off standby on 1 or 2 only. A camera that cannot see sends 3
+    # with lane keep on (route 00000087--da4952f1be: no steering after a stop) and 0 with it off, which stays off. The camera
+    # gets its own bits back, and so does the car with lane keep off in its settings.
+    confirm(tcc, fcs)
+    fcs.cam_laneinfo["LINE_VISIBLE"], fcs.cam_laneinfo["LINE_NOT_VISIBLE"] = camera
+    sent = []
+    for _ in range(self.CADENCE):
+      fcs.can_filter_state, fcs.can_filter_age = CONFIRMED, 0
+      tcc.can_filter.receive([CONFIRMED], 0)
+      _, sends = step(tcc, fcs, **self.kwargs(invalid_lkas_setting=off))
+      sent += [(b, d[0] & 3) for a, d, b in sends if a == 0x21C]
+    assert sent and set(sent) == {(0, eps), (2, camera[0] | camera[1] << 1)}
+
   def test_cruise_info_never_carries_the_white_hud_echo(self, tcc, fcs):
     # CRZ_INFO byte 5 bit 0 (the real radar's TJA=2 echo) is not sent: the dash lane lines come from
     # CRZ_CTRL's lane-line mirror, and the radar never set the echo while cruising.

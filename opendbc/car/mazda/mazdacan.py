@@ -102,10 +102,11 @@ def create_acc_command(packer, bus, counter, accel, *, long_active, acc_availabl
   return packer.make_can_msg("CRZ_INFO", bus, values)  # the packer computes CHKSUM (mazda_checksum)
 
 
-def create_white_request(packer, lkas_white):
+def create_white_request(packer, lkas_white, lane_keep_on=False):
   """fork: openpilot's white wheel for the panda's shadow slot under the radar race (mazda_race.h, mazda_shadow_build):
-  byte 4 0x20, as create_crz_ctrl sets it under the teardown. The lead on the dash is the radar's."""
-  addr, dat, bus = packer.make_can_msg("CRZ_CTRL", 0, {})
+  byte 4 0x20, as create_crz_ctrl sets it under the teardown. The lead on the dash is the radar's. lane_keep_on asks it to
+  tell the EPS "not visible" where the radar repeats a camera that cannot see (update_longitudinal)."""
+  addr, dat, bus = packer.make_can_msg("CRZ_CTRL", 0, {"MSG_1_INV": int(lane_keep_on)})
   if lkas_white:
     dat = dat[:4] + bytes([dat[4] | 0x20]) + dat[5:]
   return addr, dat, bus

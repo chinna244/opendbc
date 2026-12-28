@@ -165,7 +165,7 @@ def car_controller(alpha_long=True, candidate=CAR.MAZDA_CX5_2022, cruise_request
 
 def car_state(standstill=False, gas=False, brake_pressed=False, v_ego=0., a_ego=0., driver_torque=0.,
               steering_pressed=False, available=True, cruise_engaged=False, can_valid=True, buttons=(),
-              steer_angle=0., steer_fault=False, steer_fault_permanent=False) -> structs.CarState:
+              steer_angle=0., steer_fault=False, steer_fault_permanent=False, invalid_lkas_setting=False) -> structs.CarState:
   """structs.CarState with the fields the controller reads off CS.out."""
   ret = structs.CarState()
   ret.canValid = can_valid
@@ -180,6 +180,7 @@ def car_state(standstill=False, gas=False, brake_pressed=False, v_ego=0., a_ego=
   ret.steeringAngleDeg = steer_angle
   ret.steerFaultTemporary = steer_fault
   ret.steerFaultPermanent = steer_fault_permanent
+  ret.invalidLkasSetting = invalid_lkas_setting
   ret.cruiseState.available = available
   ret.cruiseState.enabled = cruise_engaged
   ret.buttonEvents = [structs.CarState.ButtonEvent(pressed=True, type=b) for b in buttons]

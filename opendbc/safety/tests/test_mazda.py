@@ -693,6 +693,28 @@ class TestMazdaRadarRaceSafety(TestMazdaEpsSafety, common.LongitudinalAccelSafet
     self.assertTrue(self._white_shadow(age_us=249_999)[0])
     self.assertFalse(self._white_shadow(age_us=250_000)[0])
 
+  def test_the_copy_tells_the_eps_lane_keep_is_on_behind_a_blind_camera(self):
+    # byte 0 bits 0-1, radar's value x openpilot's request: only the radar's 3 under a request of 2 is changed, to 2
+    for may_steer in (False, True):
+      for white in (False, True):
+        for radar in range(4):
+          for asked in range(4):
+            for age_us in (0, 249_999, 250_000):
+              with self.subTest(may_steer=may_steer, white=white, radar=radar, asked=asked, age_us=age_us):
+                self.safety.set_mads_params(True, False, False)
+                self.safety.set_controls_allowed_lateral(may_steer)
+                stock = bytearray(self._crz_ctrl(3, **self.RADAR_CRZ_CTRL)[0].data[0:8])
+                stock[0] = (stock[0] & 0xFC) | radar
+                op = bytes([asked, 0, 0, 0, 0x20 if white else 0, 0, 0, 0])
+                built, out = shadow_build(self.safety, make_msg(0, 0x21c, 8, bytes(stock)), make_msg(0, 0x21c, 8, op), age_us)
+                live = may_steer and age_us < 250_000
+                line = live and radar == 3 and asked == 2
+                self.assertEqual(line or (live and white), built)
+                expect = bytearray(stock)
+                expect[0] = (stock[0] & 0xFC) | (2 if line else radar)
+                expect[4] |= 0x20 if live and white else 0
+                self.assertEqual(bytes(expect), out)
+
   def test_openpilots_white_wheel_needs_no_engagement_to_send(self):
     op_dat = bytearray(self._crz_ctrl(0)[0].data[0:8])
     op_dat[4] |= 0x20

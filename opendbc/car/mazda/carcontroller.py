@@ -138,7 +138,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Radar teardown (MazdaFlags.RADAR_TEARDOWN): the radar's UDS session and the frames that stand in for it.
     self.radar_teardown = radar_teardown(CP)
     self.radar_race = radar_race(CP)
-    self.race_white_requested = False
+    self.race_white_requested = (False, False)  # the white wheel, lane keep on for the EPS
     # the race before the panda has measured the PCM's read: the driver's view of it, and the requests sent
     self.race_ecu_state = StockEcuState.NOT_NEEDED
     self.race_read_requests = 0
@@ -570,7 +570,11 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # The lane-line state the stock radar copies from 0x440 into CRZ_CTRL; our 0x440 carries the camera's.
       lane_info = None
       if CS.cam_laneinfo_live:
-        lane_info = tuple(int(CS.cam_laneinfo[s]) for s in ("LINE_VISIBLE", "LINE_NOT_VISIBLE", "LANE_LINES"))
+        visible, not_visible, lane_lines = (int(CS.cam_laneinfo[s]) for s in ("LINE_VISIBLE", "LINE_NOT_VISIBLE", "LANE_LINES"))
+        lane_info = (visible, not_visible, lane_lines)
+      # Both set is lane keep on with a camera that cannot see. The EPS leaves its lane-keep-off standby on "visible" or
+      # "not visible" alone, never on both, so the car is told "not visible". Both clear (switched off) goes through.
+      blind_on = lane_info is not None and visible and not_visible and not CS.out.invalidLkasSetting
       for bus in LONG_BUSES:
         can_sends.append(mazdacan.create_acc_command(self.packer, bus, self.long_counter, accel,
                                                      long_active=long_engaged, acc_available=acc_available,
@@ -584,7 +588,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
         can_sends.append(mazdacan.create_crz_ctrl(self.packer, bus, long_engaged, acc_available, gap, acc_active_2,
                                                   lead_distance=lead_distance, hbc_request=CS.hbc_request,
                                                   hands_off=self.dash_warning_on_bus, lkas_white=lkas_white,
-                                                  lane_info=lane_info))
+                                                  lane_info=(0, 1, lane_lines) if blind_on and bus == 0 else lane_info))
       self.long_counter += 1
 
     return can_sends
@@ -661,12 +665,17 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     lkas_white = self.mads_white_hud_on_bus
     if self.radar_race:
       self.radar_restart_frames = max(self.radar_restart_frames - 1, 0)  # fork: back from the fallback, its AEB restarting
-    white_changed = lkas_white != self.race_white_requested
+    # The radar repeats the camera's line bits to the EPS, which a camera that cannot see keeps in its lane-keep-off standby
+    # (create_crz_ctrl's caller). The panda's copy says "not visible" instead, asked for only while the EPS is in a standby.
+    lane_keep_on = bool(CS.cam_laneinfo_live and CS.lkas_blocked and not CS.out.invalidLkasSetting and
+                        CS.cam_laneinfo["LINE_VISIBLE"] and CS.cam_laneinfo["LINE_NOT_VISIBLE"])
+    request = (lkas_white, lane_keep_on)
+    request_changed = request != self.race_white_requested
     # fork: not once the radar was asked to go silent: past its answer this frame would reach the car as sent, cruise bits clear
     asked = self.radar_fallback is not None and self.radar_fallback.state != FallbackState.IDLE
-    if self.radar_race and not asked and ((lkas_white and self.frame % CarControllerParams.WHITE_STEP == 0) or white_changed):
-      can_sends.append(mazdacan.create_white_request(self.packer, lkas_white))
-      self.race_white_requested = lkas_white
+    if self.radar_race and not asked and ((any(request) and self.frame % CarControllerParams.WHITE_STEP == 0) or request_changed):
+      can_sends.append(mazdacan.create_white_request(self.packer, lkas_white, lane_keep_on))
+      self.race_white_requested = request
     if long_active and self.frame % CarControllerParams.LONG_STEP == 0:
       # Under the radar's hold the panda takes our accel only with our stop bits beside it (mazda_race_build).
       can_sends.append(mazdacan.create_accel_request(self.packer, self.long_counter, accel,

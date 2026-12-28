@@ -449,22 +449,33 @@ static const RaceSlot *mazda_race_slot(void) {
 }
 
 // fork: the shadow copy of the radar's CRZ_CTRL carries openpilot's white wheel (byte 4 0x20, the bit the radar sets itself
-// only from a TJA=2 camera frame) while openpilot is allowed to steer and keeps asking: display only, nothing on the bus
-// reads it but the cluster. Every other bit is the radar's, the lead car with them: openpilot's lead went out in this copy
+// only from a TJA=2 camera frame) while openpilot is allowed to steer and keeps asking: that bit is display only, nothing on the
+// bus reads it but the cluster. Every other bit is the radar's, the lead car with them: openpilot's lead went out in this copy
 // until 2026-12-24 and blinked, since the cluster takes whichever frame came last.
 #define MAZDA_SHADOW_FRESH_US 250000U  // the car controller asks at 10 Hz
 #define MAZDA_CRZ_CTRL_WHITE_MASK 0x20U  // byte 4
+// It also carries the camera's line bits for the EPS (byte 0 bits 0-1). The radar repeats a camera that cannot see: 3 with lane
+// keep on, 0 with it off. The EPS leaves its lane-keep-off standby on 1 or 2 only, so while openpilot asks with a 2 (at a
+// standby, carcontroller) the copy of a 3 says 2. Any other value is the radar's: off stays off.
+#define MAZDA_CRZ_CTRL_LINE_MASK 0x03U  // byte 0
+#define MAZDA_CRZ_CTRL_LINE_NOT_VISIBLE 0x02U
 
 static bool mazda_shadow_build(const CANPacket_t *stock, const CANPacket_t *op, uint32_t op_age_us, CANPacket_t *out) {
   // called only while mazda_shadow_slot offers the slot, so under the race
   const bool valid = (stock->addr == MAZDA_CRZ_CTRL) && (op->addr == MAZDA_CRZ_CTRL) && (GET_LEN(stock) == 8U) && (GET_LEN(op) == 8U);
   const bool fresh = valid && (op_age_us < MAZDA_SHADOW_FRESH_US);
-  const bool white = fresh && !safety_setup.mazda_race_probe && mazda_openpilot_controlling() && ((op->data[4] & MAZDA_CRZ_CTRL_WHITE_MASK) != 0U);
+  const bool allowed = fresh && !safety_setup.mazda_race_probe && mazda_openpilot_controlling();
+  const bool white = allowed && ((op->data[4] & MAZDA_CRZ_CTRL_WHITE_MASK) != 0U);
+  const bool line = allowed && ((op->data[0] & MAZDA_CRZ_CTRL_LINE_MASK) == MAZDA_CRZ_CTRL_LINE_NOT_VISIBLE) &&
+                    ((stock->data[0] & MAZDA_CRZ_CTRL_LINE_MASK) == MAZDA_CRZ_CTRL_LINE_MASK);
   *out = *stock;
   if (white) {
     out->data[4] = stock->data[4] | MAZDA_CRZ_CTRL_WHITE_MASK;
   }
-  return out->data[4] != stock->data[4];
+  if (line) {
+    out->data[0] = (stock->data[0] & (uint8_t)(~MAZDA_CRZ_CTRL_LINE_MASK)) | MAZDA_CRZ_CTRL_LINE_NOT_VISIBLE;
+  }
+  return line || (out->data[4] != stock->data[4]);
 }
 
 static const ShadowSlot *mazda_shadow_slot(void) {

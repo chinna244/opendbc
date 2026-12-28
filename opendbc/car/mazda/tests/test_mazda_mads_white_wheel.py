@@ -146,6 +146,23 @@ class TestRaceWhiteWheel:
   doing so with its cruise off; with it engaged is unproven on the car."""
   KW = dict(mads_active=True, lat_active=True, cam_laneinfo_raw=BASE, cam_laneinfo_live=True, mrcc_armed_raw=True)
 
+  @pytest.mark.parametrize("bits", [(1, 0), (0, 1), (1, 1), (0, 0)])
+  @pytest.mark.parametrize("blocked", [False, True])
+  @pytest.mark.parametrize("live", [False, True])
+  def test_lane_keep_on_is_asked_for_a_blind_camera_at_a_standby(self, bits, blocked, live):
+    # the radar repeats the camera's line bits; both set keeps the EPS in its lane-keep-off standby (mazda_shadow_build)
+    cc, cs = tja_controller()
+    cs.cam_laneinfo["LINE_VISIBLE"], cs.cam_laneinfo["LINE_NOT_VISIBLE"] = bits
+    kw = {**self.KW, "mads_active": False, "lat_active": False, "available": True, "cam_laneinfo_live": live}
+    _, sends = drive(cc, cs, 2 * CADENCE, **kw, lkas_blocked=blocked)
+    asked = [d[0] & 3 for a, d, b in sends if a == CRZ_CTRL and b == 0]
+    if bits == (1, 1) and blocked and live:
+      assert set(asked) == {2} and len(asked) >= 2 * CADENCE // 10 - 1, "the panda forgets a request after 250 ms"
+      _, sends = drive(cc, cs, 25, **kw, lkas_blocked=False)
+      assert [d[0] & 3 for a, d, b in sends if a == CRZ_CTRL and b == 0] == [0], "withdrawn once"
+    else:
+      assert not any(asked)
+
   @pytest.mark.parametrize("engaged", [False, True])
   def test_white_with_cruise_armed_or_engaged(self, engaged):
     cc, cs = tja_controller()

@@ -958,3 +958,80 @@ class TestGasPressed:
     CI = car_interface(alpha_long=True, teardown=True)
     assert self.run(CI, [[g] for g in [0, 4, 0, GAS_PRESSED_HOLD, GAS_PRESSED_ON + 1, 1, 0]]) == \
       [False, True, False, True, True, True, False]
+
+
+class TestLasSwitchBehindABlindCamera:
+  """Route 00000087--da4952f1be: an iced-over camera holds ERR_BIT and LANE_LINES 0, and its two line bits follow the LAS switch
+  (0x9e byte 1 bit 0), but also cruise and the camera's own TJA while the switch is off."""
+  ON, OFF = bytes.fromhex("036000000005f060"), bytes.fromhex("006000000005f060")
+  SEES_ON, SEES_OFF = bytes.fromhex("4201000000000040"), bytes.fromhex("4060000000000040")
+
+  def rig(self, buttons=True):
+    self.CI, self.i, self.buttons = car_interface(alpha_long=False), 0, buttons
+    return self
+
+  def run(self, frame, n=40, button=0):
+    """n cycles; the camera's frame every 10th from the first, the button's as well. Returns invalidLkasSetting of the last."""
+    for k in range(n):
+      msgs = [(CAM_LANEINFO, frame, 2)] if k % 10 == 0 else []
+      if self.buttons and k % 10 == 0:
+        msgs.append((0x9e, bytes([0, button, 0, 0, 0, 0, 0, 0]), 0))
+      ret = feed(self.CI, self.i, *msgs)[0]
+      self.i += 1
+    return ret.invalidLkasSetting
+
+  def press(self, before, after, lag=2):
+    self.run(before, lag, button=1)
+    return self.run(after, 10, button=1), self.run(after, button=0)
+
+  def test_every_press_is_followed(self):
+    self.rig()
+    assert not self.run(self.ON)
+    for _ in range(3):
+      assert self.press(self.ON, self.OFF) == (True, True)
+      assert not self.CI.CS.lkas_arming
+      assert self.press(self.OFF, self.ON) == (False, False)
+      assert self.CI.CS.lkas_arming, "back on: told until the EPS steers"
+
+  def test_cruise_does_not_turn_it_back_on(self):
+    self.rig()
+    self.run(self.ON)
+    self.press(self.ON, self.OFF)
+    for _ in range(3):
+      assert self.run(self.ON, 500), "cruise or TJA on, no press"
+      assert not self.CI.CS.lkas_arming
+      assert self.run(self.OFF, 100)
+    # RES right after the press that turned it off
+    self.press(self.OFF, self.ON)
+    self.run(self.ON, 2, button=1)
+    self.run(self.OFF, 3, button=1)
+    assert self.run(self.ON, 100, button=0)
+
+  def test_a_press_under_cruise_turns_it_over(self):
+    self.rig()
+    self.run(self.ON)
+    self.press(self.ON, self.OFF)
+    self.run(self.ON, 200)                                  # cruise holds the bits
+    assert self.press(self.ON, self.ON)[1] is False
+    assert self.press(self.ON, self.ON)[1] is True
+    assert self.press(self.ON, self.ON)[1] is False
+    assert self.run(self.OFF), "both 0 is off whatever was counted"
+
+  def test_the_answer_may_come_before_the_buttons_frame(self):
+    self.rig()
+    self.run(self.OFF)
+    self.run(self.ON, 8)
+    assert not self.run(self.ON, button=1) and not self.run(self.ON)
+
+  def test_what_the_camera_saw_last_carries_over(self):
+    for seen, off in ((self.SEES_ON, False), (self.SEES_OFF, True)):
+      self.rig()
+      assert self.run(seen) == off
+      assert self.run(self.ON, 200) == off
+      assert self.run(self.SEES_ON) is False and self.run(self.SEES_OFF) is True
+
+  def test_without_the_button_on_the_bus_the_bits_stand(self):
+    self.rig(buttons=False)
+    for _ in range(3):
+      assert not self.run(self.ON)
+      assert self.run(self.OFF)
