@@ -477,6 +477,10 @@ typedef struct {
   uint32_t mazda_fb_request_ts;
   uint32_t mazda_fb_main_count;       // openpilot's own main and SET presses for this fault
   uint32_t mazda_fb_set_count;
+  // the same behind the Smart CAN Filter
+  bool mazda_filter_owned;            // the board's last status showed its mode and filtering
+  uint32_t mazda_filter_status_ts;
+  bool mazda_filter_quiet;            // no radar cruise frame heard since the board or the radar last went quiet
   // the angle EPS (mazda_angle.h, MAZDA_PARAM_ANGLE)
   uint32_t mazda_angle_fb_ts;         // last 0x6B2 that allowed DRIVE
   uint32_t mazda_angle_meas_ts;       // last 0x082 with a good checksum
@@ -598,6 +602,7 @@ typedef struct {
   bool mazda_can_filter;  // radar-teardown longitudinal through the Smart CAN Filter: no UDS, the radar stays online
   bool mazda_race_hold_on_change;  // the race's timed holds run only for a command the PCM may not have (mazda_race.h)
   bool mazda_radar_fallback;  // the radar race may silence a faulted radar and stand in for it (mazda_fallback.h)
+  bool mazda_filter_fallback;  // the same behind the Smart CAN Filter, on a board that dropped out
   int mazda_race_rx_checks_len;  // the race's rx checks with the radar's own, which are the last ones
 } SafetySetup;
 

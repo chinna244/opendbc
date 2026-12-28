@@ -51,7 +51,7 @@ class RadarInterface(RadarInterfaceBase):
     # fork: the radar stays online behind the Smart CAN Filter, and a lost one falls back to the camera's leads
     self.camera_fallback = bool(CP_SP.flags & MazdaFlagsSP.CAN_FILTER)
     # fork: under the race the same from the radar's answer to the race's fallback (radar_fallback.py) on
-    self.race_fallback = bool(CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK)
+    self.race_fallback = bool(CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK) and not self.camera_fallback
     self.silent_frames = 0
     self.fallback_frames = 0  # reads since the radar's answer
 

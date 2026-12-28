@@ -53,6 +53,10 @@ static void mazda_rx_hook(const CANPacket_t *msg) {
   if (safety_setup.mazda_radar_race) {
     mazda_fallback_rx(msg);
     mazda_quit_hold_rx(msg);
+  } else if (safety_setup.mazda_filter_fallback) {
+    mazda_fallback_rx(msg);
+  } else {
+    // neither
   }
 
   // enter controls on rising edge of ACC, exit controls on ACC off. Under the radar teardown the
@@ -190,6 +194,21 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
       tx = false;
     }
   }
+  // fork: behind the Smart CAN Filter no frame of the radar's goes out beside the radar's own cruise frames, and its other
+  // frames and its session requests are for a lost board only
+  if (safety_setup.mazda_filter_fallback) {
+    const bool cruise_frame = (msg->addr == MAZDA_CRZ_INFO) || (msg->addr == MAZDA_CRZ_CTRL);
+    const bool radar_frame = mazda_fallback_radar_frame(msg);
+    if (!safety.mazda_filter_quiet && (cruise_frame || radar_frame)) {
+      tx = false;
+    }
+    if (safety.mazda_filter_owned && radar_frame) {
+      tx = false;
+    }
+    if (msg_matches(msg, MAZDA_RADAR_UDS, MAZDA_MAIN) && !mazda_fallback_uds_tx(msg)) {
+      tx = false;
+    }
+  }
   // Radar race: openpilot's CRZ_INFO and CRZ_CTRL never go out as sent. The race and shadow slots keep them, and
   // mazda_race_build / mazda_shadow_build take only the accel, the standstill bits and the white wheel from them, the accel
   // only while controls are allowed (mazda_race_allowed) or, of a request gone stale, to keep a stopped car stopped.
@@ -240,7 +259,7 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     const bool mrcc_off_candidate = !GET_BIT(msg, 16U) && GET_BIT(msg, 15U);
     const bool mrcc_off_cmd = safety_setup.mazda_tja_button && safety.mazda_acc_armed && mazda_mrcc_off_msg_valid(msg);
     // fork: openpilot's own main and SET presses, to bring cruise back after a radar fault
-    const bool restart_cmd = safety_setup.mazda_radar_race && !cancel_cmd && !mrcc_off_cmd &&
+    const bool restart_cmd = (safety_setup.mazda_radar_race || safety_setup.mazda_filter_fallback) && !cancel_cmd && !mrcc_off_cmd &&
                              mazda_fallback_press_tx(msg, mazda_mrcc_off_msg_valid(msg));
     if (!safety.controls_allowed && !cancel_cmd && !mrcc_off_cmd && !restart_cmd) {
       tx = false;
@@ -258,7 +277,7 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
   }
 
   // openpilot's own cancel ends the radar-quit hold as the driver's does (mazda_race.h)
-  if (tx && safety_setup.mazda_radar_race && msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+  if (tx && (safety_setup.mazda_radar_race || safety_setup.mazda_filter_fallback) && msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
     mazda_quit_hold_button(msg);
     if (msg->data[0] == 0x01U) {
       safety.mazda_fb_ended = true;  // and any restart after a radar fault
@@ -336,6 +355,27 @@ static void mazda_fwd_clear(const CANPacket_t *msg, uint8_t *clear) {
   {MAZDA_TRANS_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_CRZ_BTNS, MAZDA_CAM, 8, .check_relay = false},
 
+#define MAZDA_REPLACED_RADAR_TX_MSGS \
+  {MAZDA_CRZ_INFO, 0, 8, .check_relay = false}, \
+  {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_STATIC, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_1, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_2, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_3, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_4, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_5, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_6, 0, 8, .check_relay = false}, \
+  {MAZDA_RADAR_UDS, 0, 8, .check_relay = false}, \
+  {MAZDA_CRZ_INFO, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_CRZ_CTRL, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_STATIC, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_1, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_2, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_3, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_4, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_5, MAZDA_CAM, 8, .check_relay = false}, \
+  {MAZDA_RADAR_TRACK_6, MAZDA_CAM, 8, .check_relay = false},
+
 static safety_config mazda_init(uint16_t param) {
   // MAZDA_FORK_TX_MSGS: CRZ_BTNS on the camera bus is the camera-only TJA press; no relay check, so the real wheel
   // stream keeps forwarding to the camera.
@@ -357,25 +397,7 @@ static safety_config mazda_init(uint16_t param) {
   static const CanMsg MAZDA_LONG_TX_MSGS[] = {
     MAZDA_COMMON_TX_MSGS
     MAZDA_FORK_TX_MSGS
-    {MAZDA_CRZ_INFO, 0, 8, .check_relay = false},
-    {MAZDA_CRZ_CTRL, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_STATIC, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_1, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_2, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_3, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_4, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_5, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_6, 0, 8, .check_relay = false},
-    {MAZDA_RADAR_UDS, 0, 8, .check_relay = false},
-    {MAZDA_CRZ_INFO, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_CRZ_CTRL, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_STATIC, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_1, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_2, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_3, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_4, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_5, MAZDA_CAM, 8, .check_relay = false},
-    {MAZDA_RADAR_TRACK_6, MAZDA_CAM, 8, .check_relay = false},
+    MAZDA_REPLACED_RADAR_TX_MSGS
   };
 
   // fork: the radar teardown through the Smart CAN Filter. The radar stays online behind the board: no UDS and no
@@ -388,6 +410,14 @@ static safety_config mazda_init(uint16_t param) {
     {MAZDA_CAN_FILTER_CTRL, 0, 8, .check_relay = false},
     {MAZDA_CRZ_INFO, MAZDA_CAM, 8, .check_relay = false},
     {MAZDA_CRZ_CTRL, MAZDA_CAM, 8, .check_relay = false},
+  };
+
+  // ... and with its fallback, the teardown's list
+  static const CanMsg MAZDA_LONG_FILTER_FALLBACK_TX_MSGS[] = {
+    MAZDA_COMMON_TX_MSGS
+    MAZDA_FORK_TX_MSGS
+    MAZDA_REPLACED_RADAR_TX_MSGS
+    {MAZDA_CAN_FILTER_CTRL, 0, 8, .check_relay = false},
   };
 
   static const RxCheck mazda_rx_checks[] = {
@@ -445,6 +475,10 @@ static safety_config mazda_init(uint16_t param) {
   safety_setup.mazda_radar_fallback = safety_setup.mazda_radar_race && !safety_setup.mazda_race_probe &&
                                       GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_RADAR_FALLBACK);
 
+  // the same flag behind the Smart CAN Filter: a board that dropped out
+  safety_setup.mazda_filter_fallback = safety_setup.mazda_can_filter &&
+                                       GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_RADAR_FALLBACK);
+
   safety_setup.mazda_race_hold_on_change = safety_setup.mazda_radar_race &&
                                          GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_RACE_HOLD_ON_CHANGE);
 
@@ -470,6 +504,9 @@ static safety_config mazda_init(uint16_t param) {
   } else if (safety_setup.mazda_angle) {
     ret = BUILD_SAFETY_CFG(mazda_angle_rx_checks, MAZDA_TX_MSGS);
   } else {
+  }
+  if (safety_setup.mazda_filter_fallback) {
+    SET_TX_MSGS(MAZDA_LONG_FILTER_FALLBACK_TX_MSGS, ret);
   }
   safety_setup.mazda_race_rx_checks_len = safety_setup.mazda_radar_race ? ret.rx_checks_len : 0;
   return ret;

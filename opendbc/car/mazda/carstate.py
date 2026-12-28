@@ -308,6 +308,12 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     if self.pt_parser is not None:
       self._radar_frames_expected(self.pt_parser, True)
 
+  def enter_filter_fallback(self) -> None:
+    """fork: the board dropped out and the radar acknowledged going silent (filter_fallback.py): the teardown without the filter."""
+    self.can_filter = None
+    self.stock_radar_seen = self.radar_was_silenced = True
+    self.radar_programming_acked = False
+
   def _radar_frames_expected(self, cp, expected: bool) -> None:
     self.pt_parser = cp
     for name in ("CRZ_INFO", "CRZ_CTRL"):
@@ -374,7 +380,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     if self.can_filter is not None:
       # fork: the radar stays online behind the Smart CAN Filter: ownership is the board's confirmed mode alone. A
       # dropout disengages through the guard below, not a fault that would take MADS lateral with it.
-      silenced = self.can_filter.control_active
+      silenced = self.can_filter.control_active or (self.radar_fallback is not None and self.radar_fallback.bridging)
       ret.accFaulted = False
     self.radar_was_silenced |= silenced
     self.radar_owned = silenced

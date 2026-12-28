@@ -14,6 +14,7 @@ from opendbc.car.mazda.auto_hold import AutoHoldPress
 from opendbc.car.mazda.turn_signal import LEFT, RIGHT
 from opendbc.car.mazda.can_filter import CanFilterSession
 from opendbc.car.mazda.longitudinal import AccelShaper, GasTapStop, LeadIcon, StandstillHold
+from opendbc.car.mazda.filter_fallback import FilterFallback
 from opendbc.car.mazda.radar_fallback import FallbackState, RadarFallback
 from opendbc.car.mazda.radar_session import RadarSessionManager, RadarSessionState
 from opendbc.car.mazda.values import CarControllerParams, Buttons, MazdaFlags, radar_race, radar_teardown
@@ -150,6 +151,12 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.can_filter = CanFilterSession() if self.radar_teardown and CP_SP.flags & MazdaFlagsSP.CAN_FILTER else None
     # fork: the race handing over to the teardown on a radar fault (MazdaFlagsSP.RADAR_FALLBACK)
     self.radar_fallback = RadarFallback() if self.radar_race and CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK else None
+    # fork: likewise the filter when its board drops out. can_filter is None while the teardown runs in its place, the board's
+    # session itself stays here
+    self.filter_board = self.can_filter
+    if self.can_filter is not None and CP_SP.flags & MazdaFlagsSP.RADAR_FALLBACK:
+      self.radar_fallback = FilterFallback()
+    self.radar_cut_off_prev = False
     self.auto_hold = AutoHoldPress() if CP_SP.flags & MazdaFlagsSP.AUTO_HOLD else None
     self.cruise_requested = False  # latched for the drive on the first SET/RES press
     # nothing asked for yet: no "remain parked" banner before the first controls frame either
@@ -174,7 +181,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.angle_sender = AngleSender() if CP.flags & MazdaFlags.ANGLE_EPS else None
 
   def enter_radar_fallback(self) -> None:
-    """fork: the radar was silenced from the race (radar_fallback.py): the teardown's code from this frame."""
+    """fork: the radar was silenced from the race, or behind a lost filter board: the teardown's code from this frame."""
+    self.can_filter = None
     self.radar_teardown, self.radar_race = True, False
     self.accel_shaper.set_race(False)
     self.standstill_hold.commit_stop = False
@@ -195,6 +203,15 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.standstill_hold.commit_stop = True
     self.radar_session.adopt_stock()
     self.radar_fallback.radar_back()
+
+  def leave_filter_fallback(self) -> None:
+    """fork: the radar silenced behind a lost filter board is heard again (filter_fallback.py)."""
+    self.can_filter = self.filter_board
+    self.radar_session.adopt_stock()
+    self.radar_session_prev = RadarSessionState.STOCK
+    self.radar_off_prev = False
+    self.radar_silenced_frames = self.radar_warmup_frames = 0
+    self.radar_restart_frames = RADAR_RESTART_FRAMES
 
   def update(self, CC, CC_SP, CS, now_nanos):
     CS.update_mads_feedback(CC, CC_SP)
@@ -263,8 +280,10 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     stock_mrcc_owns_cruise = self.radar_teardown and not CS.radar_was_silenced
     # Under the race a disengage of openpilot's own (a fault, a lockout) does not cancel while the cruise
     # brake is on: the radar takes the PCM back and finishes the stop, where a cancel left the car coasting.
-    braking_through = self.radar_race and CS.friction_braking
-    if CC.cruiseControl.cancel and not stock_mrcc_owns_cruise and not braking_through:
+    # fork: a car left in its own cruise by a lost filter board is not openpilot's to see in cruiseState (filter_fallback.py)
+    filter_cancel = self.radar_fallback is not None and self.radar_fallback.cancel_wanted
+    braking_through = (self.radar_race or filter_cancel) and CS.friction_braking
+    if (CC.cruiseControl.cancel or filter_cancel) and not stock_mrcc_owns_cruise and not braking_through:
       # A CANCEL landing with cruise already off is the stock main-off. The car answers its own
       # cancels (brake, the wheel button) 60 to 90 ms after openpilot disengages on them, and the
       # request falls with cruise; upstream waited 70 ms for the brake only. Wait it out for all.
@@ -322,7 +341,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
     # the wheel's press pattern owns the counter stream until release. Under a radar-quit hold the car still steps its set
     # speed on a press (route 00000076 t+214 to t+230.6), so ICBM goes on.
-    icbm_suppress = (CC.cruiseControl.cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
+    icbm_suppress = (CC.cruiseControl.cancel or filter_cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
                      self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold_orphan or
                      (self.radar_fallback is not None and (self.radar_fallback.episode or self.radar_fallback.restoring_speed)))
     if not icbm_suppress:
@@ -382,10 +401,17 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       return self.race_ecu_state
     if self.can_filter is not None:
       # fork: the board's mode and its release, not the radar's session
+      if self.filter_bridging:
+        return StockEcuState.READY
       return self.can_filter.stock_ecu_state
     return stock_ecu_driver_view(self.radar_session.status, self.radar_session.state,
                                  stock_cruise_engaged=self.stock_cruise_engaged, main_on=self.main_on,
                                  radar_warming=self.radar_warmup_frames > 0, stock_radar_live=self.stock_radar_live)
+
+  @property
+  def filter_bridging(self) -> bool:
+    """fork: openpilot goes on past a lost filter board (filter_fallback.py)."""
+    return self.can_filter is not None and self.radar_fallback is not None and self.radar_fallback.bridging
 
   @property
   def alpha_long_requested(self) -> bool:
@@ -402,7 +428,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     """The radar's own functions, AEB with them, off or not yet counted as back: programming
     requested, silenced, mid hand-back, or within RADAR_RESTART_FRAMES of one. card publishes it
     for the UI's AEB-off marker and the "AEB on" line."""
-    if self.can_filter is not None or not (self.radar_teardown or self.radar_fallback is not None):
+    if self.can_filter is not None:
+      return self.radar_restart_frames > 0 or (self.radar_fallback is not None and self.radar_fallback.cut_off)
+    if not (self.radar_teardown or self.radar_fallback is not None):
       return False
     return self.radar_off_prev or self.radar_restart_frames > 0
 
@@ -415,7 +443,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
   def stock_ecu_lost(self) -> bool:
     """fork: the Smart CAN Filter lost (or never confirmed) ownership for the drive. card publishes it for the loss
     alert: under the filter a loss is a quiet cruise drop, not a fault (carstate keeps MADS lateral)."""
-    return self.can_filter is not None and self.can_filter.lost
+    return self.can_filter is not None and self.can_filter.lost and (self.radar_fallback is None or self.radar_fallback.given_up)
 
   def _track_radar_session(self, session_state: RadarSessionState, CS, CC_SP) -> None:
     """Per-frame bookkeeping after the session manager ran: what carstate is told, and the timers
@@ -469,8 +497,17 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # cruise frames run only while the board confirms its mode; the lifecycle's hand-back releases it.
       can_sends.extend(self.can_filter.update(CS.can_filter_age, CS.cruise_enabled, CC_SP.stockEcuHandBack))
       session_state = RadarSessionState.STOCK
-      radar_master = self.can_filter.control_active
+      if self.filter_bridging and CC_SP.stockEcuHandBack:
+        self.radar_fallback.give_up("hand-back")
+      radar_master = self.can_filter.control_active or (self.filter_bridging and self.radar_fallback.standing_in)
+      self.radar_restart_frames = max(self.radar_restart_frames - 1, 0)
+      cut_off = self.radar_fallback is not None and self.radar_fallback.cut_off
+      if self.radar_cut_off_prev and not cut_off:
+        self.radar_restart_frames = RADAR_RESTART_FRAMES
+      self.radar_cut_off_prev = cut_off
     else:
+      if self.filter_board is not None:
+        can_sends.extend(self.filter_board.update(CS.can_filter_age, CS.cruise_enabled))  # its mode stays off
       # Start takeover only after the FSC boot check and any stock engagement have ended.
       stock_radar_alive = CS.stock_radar_alive
       stock_engaged = stock_radar_alive and CS.cruise_enabled
@@ -524,7 +561,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # Continue synthetic radar frames through hand-back to avoid a camera-visible gap.
       radar_master = self.radar_session.replacement_active
       self._track_radar_session(session_state, CS, CC_SP)
-      if self.radar_fallback is not None and session_state == RadarSessionState.STOCK and not CC_SP.stockEcuHandBack:
+      if self.radar_fallback is not None and self.filter_board is None and session_state == RadarSessionState.STOCK and not CC_SP.stockEcuHandBack:
         CS.leave_radar_fallback()
         self.leave_radar_fallback()
 
@@ -533,7 +570,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
 
     stopping = CC.actuators.longControlState == LongCtrlState.stopping
     # Engaged bits follow CC.enabled. Gas is an override, not a disengagement.
-    owned = self.can_filter.control_active if self.can_filter is not None else self.radar_session.control_active
+    owned = (self.can_filter.control_active or self.filter_bridging) if self.can_filter is not None else self.radar_session.control_active
     control_ready = owned and bus_healthy and CS.out.canValid
     long_engaged = CC.enabled and control_ready
     long_active = CC.longActive and control_ready
@@ -548,7 +585,9 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     self.accel_last = accel
     lead_shown = self.lead_icon.update(CC.hudControl.leadVisible)
 
-    if radar_master and self.can_filter is None and self.frame % CarControllerParams.RADAR_STEP == 0:
+    # fork: a radar cut off by a dead filter board sends the camera none of these either
+    radar_frames = self.can_filter is None or (self.filter_bridging and self.radar_fallback.radar_absent)
+    if radar_master and radar_frames and self.frame % CarControllerParams.RADAR_STEP == 0:
       for bus in LONG_BUSES:
         can_sends.extend(mazdacan.create_radar_frames(bus, self.radar_counter, g46l=self.g46l))
       self.radar_counter += 1

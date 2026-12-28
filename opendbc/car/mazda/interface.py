@@ -17,6 +17,7 @@ from opendbc.car.mazda.angle import MIN_STEER_SPEED as ANGLE_MIN_STEER_SPEED, ST
   STEER_LIMIT_TIMER as ANGLE_STEER_LIMIT_TIMER
 from opendbc.car.mazda.values import ANGLE_EPS_FW, DBC, LKAS_LIMITS, TORQUE_TUNES, V6_EPS_FW, CAR, CarControllerParams, MazdaFlags, \
   MazdaSafetyFlags, WMI, g46l_radar, long_capable, platform_from_vin, steer_to_zero_eps
+from opendbc.car.mazda.radar_fallback import FallbackState
 from opendbc.car.vin import Vin, is_valid_vin
 from opendbc.sunnypilot.car.mazda.values import MazdaFlagsSP
 
@@ -164,7 +165,7 @@ class CarInterface(CarInterfaceBase):
     radar_off = radar_off_any = self.CS.race_radar_off  # the radar's last frame, which may have come in the last update
     angle_fb = self.CS.angle_fb if self.CS.angle_eps else None
     own, asked = 0, False
-    can_filter = self.CC.can_filter
+    can_filter = self.CC.filter_board
     filter_state, filter_received, filter_events = self.CS.can_filter_state, False, []
     stalk_frames, taps_out = [], 0
     for _t, frames in can_packets:
@@ -222,8 +223,18 @@ class CarInterface(CarInterfaceBase):
     if can_filter is not None:
       self.CS.can_filter_state = filter_state
       self.CS.can_filter_age = 0 if filter_received else self.CS.can_filter_age + 1
+      owned = can_filter.control_active
       can_filter.receive(filter_events, self.CS.can_filter_age)
-    if self.CC.radar_fallback is not None and self.CC.radar_fallback.receive(can_packets):
+      if self.CC.radar_fallback is not None:
+        self.CC.radar_fallback.receive(can_packets, lost=owned and can_filter.failed, board_failed=can_filter.failed)
+        radar_off = self.CC.radar_fallback.state == FallbackState.OFF
+        if radar_off and self.CC.can_filter is not None:
+          self.CS.enter_filter_fallback()
+          self.CC.enter_radar_fallback()
+        elif not radar_off and self.CC.can_filter is None:
+          self.CS.can_filter = can_filter
+          self.CC.leave_filter_fallback()
+    elif self.CC.radar_fallback is not None and self.CC.radar_fallback.receive(can_packets):
       self.CS.enter_radar_fallback(self.can_parsers[Bus.pt])
       self.CC.enter_radar_fallback()
     return super().update(can_packets)

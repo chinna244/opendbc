@@ -53,6 +53,7 @@ class FallbackState(StrEnum):
   IDLE = "idle"
   ASKED = "asked"
   OFF = "off"
+  SEVERED = "severed"  # the Smart CAN Filter's alone (filter_fallback.py)
 
 
 class FallbackAlert(StrEnum):
@@ -66,6 +67,8 @@ class FallbackAlert(StrEnum):
 
 
 class RadarFallback:
+  cancel_wanted = False  # the filter's (filter_fallback.py)
+
   def __init__(self) -> None:
     self.state = FallbackState.IDLE
     self.alert = FallbackAlert.NONE
@@ -146,16 +149,23 @@ class RadarFallback:
     if self.state == FallbackState.IDLE and rising and CC.enabled:
       self.state = FallbackState.ASKED
       self.acked = False
-      self.episode, self.fault_frames = True, 0
       # a press this recent may be what ended cruise, as for the radar-quit hold and in the panda
-      self.ended = self.touched = CS.quit_hold_btn_age < QUIT_HOLD_BTN_FRAMES
-      self.set_by_driver = self.dropped = self.came_back = self.car_dropped_main = False
-      self.last_press = frame - MAIN_STEP
-      self.set_speed = CS.crz_speed
-      self.speed_frames = SPEED_FRAMES
-      self.alert = FallbackAlert.NONE
-      carlog.warning({"event": "mazdaRadarFallback", "state": "radar fault", "v_ego": CS.out.vEgo})
+      self._begin(CS, frame, CS.quit_hold_btn_age < QUIT_HOLD_BTN_FRAMES, CS.crz_speed)
+    can_sends.extend(self._drive(CC, CS, packer, CP, frame, accel, buttons_busy))
+    return can_sends
 
+  def _begin(self, CS, frame: int, just_pressed: bool, set_speed: float) -> None:
+    self.episode, self.fault_frames = True, 0
+    self.ended = self.touched = just_pressed
+    self.set_by_driver = self.dropped = self.came_back = self.car_dropped_main = False
+    self.last_press = frame - MAIN_STEP
+    self.set_speed = set_speed
+    self.speed_frames = SPEED_FRAMES
+    self.alert = FallbackAlert.NONE
+    carlog.warning({"event": "mazdaRadarFallback", "state": "radar fault", "v_ego": CS.out.vEgo})
+
+  def _drive(self, CC, CS, packer, CP, frame: int, accel: float, buttons_busy: bool) -> list:
+    can_sends = []
     if self.episode:
       self._touch(CS)
       # openpilot disengaged with the car still in cruise: its own doing, not the fault's, and not undone here
@@ -181,12 +191,7 @@ class RadarFallback:
     can_sends = []
     pcm_active = CS.pcm_active
     if self.state == FallbackState.ASKED:
-      if self.ended or self.fault_frames >= ASK_FRAMES:
-        self.state = FallbackState.IDLE  # the driver has it, or the radar did not answer: the race goes on
-        carlog.warning({"event": "mazdaRadarFallback", "state": "not taken", "driver": self.ended})
-      elif self.fault_frames % ASK_STEP == 0:
-        can_sends.append(create_radar_session_msg(uds.SESSION_TYPE.PROGRAMMING))
-        self.asked_frames = 0
+      can_sends.extend(self._ask_radar())
 
     if not pcm_active and not self.dropped:
       self.dropped = True
@@ -212,12 +217,21 @@ class RadarFallback:
     elif self.dropped:
       loud = self.dropped_frames >= QUIET_FRAMES or self.accel < LOUD_ACCEL or CS.out.vEgo < LOUD_SPEED
       self.alert = FallbackAlert.CRUISE_LOST if loud else FallbackAlert.RESTARTING
-      if self.off and not pcm_active and frame - self.last_press >= (PRESS_STEP if CS.mrcc_armed_raw else MAIN_STEP):
+      if self.state == FallbackState.OFF and not pcm_active and frame - self.last_press >= (PRESS_STEP if CS.mrcc_armed_raw else MAIN_STEP):
         # main is a toggle: pressed only while PEDALS reads it off
         can_sends.append(mazdacan.create_button_cmd(packer, CP, CS.crz_btns_counter, Buttons.SET_PLUS) if CS.mrcc_armed_raw else
                          create_mrcc_off_cmd(packer, CS.crz_btns_counter))
         self.last_press = frame
     return can_sends
+
+  def _ask_radar(self) -> list:
+    if self.ended or self.fault_frames >= ASK_FRAMES:
+      self.state = FallbackState.IDLE  # the driver has it, or the radar did not answer: the race goes on
+      carlog.warning({"event": "mazdaRadarFallback", "state": "not taken", "driver": self.ended})
+    elif self.fault_frames % ASK_STEP == 0:
+      self.asked_frames = 0
+      return [create_radar_session_msg(uds.SESSION_TYPE.PROGRAMMING)]
+    return []
 
   def _press_alert(self, CS) -> FallbackAlert:
     return FallbackAlert.PRESS_SET if CS.mrcc_armed_raw else FallbackAlert.PRESS_MAIN

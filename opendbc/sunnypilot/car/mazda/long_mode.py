@@ -115,9 +115,10 @@ def apply_can_filter(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_d
 
 
 def apply_radar_fallback(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> None:
-  """fork: the race hands over to the radar teardown when the radar faults (car/mazda/radar_fallback.py), on the CX-5 2022,
-  whose radar's fault bit and answer to the takeover are on record. Runs after apply_long_mode."""
-  if radar_race(CP) and CP.carFingerprint == CAR.MAZDA_CX5_2022:
+  """fork: the race hands over to the radar teardown when the radar faults (car/mazda/radar_fallback.py), and the Smart CAN Filter
+  when its board drops out (car/mazda/filter_fallback.py), on the CX-5 2022, whose radar's fault bit and answer to the takeover
+  are on record. Runs after apply_long_mode and apply_can_filter."""
+  if (radar_race(CP) or CP_SP.flags & MazdaFlagsSP.CAN_FILTER) and CP.carFingerprint == CAR.MAZDA_CX5_2022:
     CP_SP.flags |= MazdaFlagsSP.RADAR_FALLBACK.value
     CP_SP.safetyParam |= MazdaSafetyFlagsSP.RADAR_FALLBACK
 

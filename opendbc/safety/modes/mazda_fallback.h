@@ -13,6 +13,11 @@
 //
 // It also holds the one exception to "only the driver's SET or RES starts cruise": for MAZDA_FB_RESTART_US after a fault that
 // took cruise away from openpilot, with nothing touched since, openpilot may press main and SET itself.
+//
+// Behind the Smart CAN Filter (mazda_filter_fallback, opendbc/car/mazda/filter_fallback.py) the same exception and the same session
+// requests follow a board that dropped out while openpilot drove: its status without mode or filtering, no status for
+// MAZDA_FILTER_STALE_US, or one of the radar's cruise frames on the car's side. The cruise frames are refused
+// from the first of the radar's own until the board or the radar goes quiet again; the radar's other frames wait for a lost board.
 #define MAZDA_PARAM_SP_RADAR_FALLBACK 8U
 
 #define MAZDA_RADAR_UDS_RESP 0x76cU
@@ -23,6 +28,9 @@
 #define MAZDA_FB_ANSWER_US 1000000U   // and answers within this
 #define MAZDA_FB_RESTART_US 2000000U  // cruise is brought back this long after the fault
 #define MAZDA_FB_STRAY_US 100000U     // a radar frame already on its way when it acknowledged (up to 11 ms seen)
+#define MAZDA_FILTER_STATE 0x2a8U
+#define MAZDA_FILTER_STATE_BITS 0x60U  // FILTERING and MODE
+#define MAZDA_FILTER_STALE_US 400000U  // sent at 5 Hz; openpilot waits 0.5 s
 // The radar's own checks sit last in the race's rx checks, so they go by shortening the list (mazda_init).
 #define MAZDA_RACE_RADAR_CHECKS 2
 
@@ -37,6 +45,33 @@ static bool mazda_fb_since_fault(uint32_t limit_us) {
 static bool mazda_fb_may_restart(void) {
   return safety.mazda_radar_off && mazda_fb_since_fault(MAZDA_FB_RESTART_US) && !safety.mazda_fb_ended && !safety.mazda_fb_touched &&
          !safety.brake_pressed && !safety.gas_pressed;
+}
+
+static bool mazda_has_fallback(void) {
+  return safety_setup.mazda_radar_fallback || safety_setup.mazda_filter_fallback;
+}
+
+static void mazda_fb_begin(void) {
+  safety.mazda_fb_fault = true;
+  safety.mazda_fb_fault_ts = safety_ts;
+  // a press this recent, the driver's or openpilot's cancel, may be what ended cruise
+  safety.mazda_fb_ended = safety.mazda_cruise_off_btn_seen &&
+                          (safety_get_ts_elapsed(safety_ts, safety.mazda_cruise_off_btn_ts) < MAZDA_QUIT_HOLD_BTN_US);
+  safety.mazda_fb_touched = safety.gas_pressed;
+  safety.mazda_fb_main_count = 0U;
+  safety.mazda_fb_set_count = 0U;
+}
+
+// A lost board shows in more than one way: the later ones only move the windows on, what the driver did since the first stands.
+static void mazda_filter_lost(void) {
+  if (safety.controls_allowed) {
+    if (mazda_fb_since_fault(MAZDA_FB_RESTART_US)) {
+      safety.mazda_fb_fault_ts = safety_ts;
+    } else {
+      mazda_fb_begin();
+    }
+  }
+  safety.mazda_filter_owned = false;
 }
 
 static void mazda_fb_radar_off(void) {
@@ -72,23 +107,28 @@ static void mazda_fb_radar_back(void) {
 
 // Runs before mazda_rx_hook's own cruise handling, so a fault is judged on the controls it arrived under.
 static void mazda_fallback_rx(const CANPacket_t *msg) {
-  if (safety_setup.mazda_radar_fallback) {
+  if (mazda_has_fallback()) {
     // over with its windows, so that none opens again as the timer wraps
     safety.mazda_fb_fault = mazda_fb_since_fault(MAZDA_FB_RESTART_US);
     safety.mazda_fb_requested = safety.mazda_fb_requested && (safety_get_ts_elapsed(safety_ts, safety.mazda_fb_request_ts) < MAZDA_FB_ANSWER_US);
-    if (msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
+    if (safety_setup.mazda_filter_fallback) {
+      if (safety.mazda_filter_owned && (safety_get_ts_elapsed(safety_ts, safety.mazda_filter_status_ts) >= MAZDA_FILTER_STALE_US)) {
+        mazda_filter_lost();
+      }
+      if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
+        mazda_quit_hold_button(msg);
+      }
+      if (msg_matches(msg, MAZDA_PEDALS, MAZDA_MAIN)) {
+        safety.mazda_pcm_acc_active = GET_BIT(msg, 3U);
+      }
+    } else if (msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) {
       const bool fault = GET_BIT(msg, MAZDA_CRZ_CTRL_FAULT_BIT);
       if (fault && !safety.mazda_fb_fault_seen && safety.controls_allowed) {
-        safety.mazda_fb_fault = true;
-        safety.mazda_fb_fault_ts = safety_ts;
-        // a press this recent, the driver's or openpilot's cancel, may be what ended cruise
-        safety.mazda_fb_ended = safety.mazda_cruise_off_btn_seen &&
-                                (safety_get_ts_elapsed(safety_ts, safety.mazda_cruise_off_btn_ts) < MAZDA_QUIT_HOLD_BTN_US);
-        safety.mazda_fb_touched = safety.gas_pressed;
-        safety.mazda_fb_main_count = 0U;
-        safety.mazda_fb_set_count = 0U;
+        mazda_fb_begin();
       }
       safety.mazda_fb_fault_seen = fault;
+    } else {
+      // no fault to read
     }
     if (msg_matches(msg, MAZDA_CRZ_BTNS, MAZDA_MAIN)) {
       // CAN_OFF, CANCEL, MODE_Y, MODE_X and main (mazda_quit_hold_button) end it; any other button means the driver has it
@@ -111,14 +151,42 @@ static void mazda_fallback_rx(const CANPacket_t *msg) {
 
 // The frames that are no rx check: the radar's answer to the session request, and its own frames while it is replaced.
 static void mazda_fallback_rx_unchecked(const CANPacket_t *msg) {
-  if (safety_setup.mazda_radar_fallback) {
+  if (safety_setup.mazda_filter_fallback) {
+    if (msg_matches(msg, MAZDA_FILTER_STATE, MAZDA_MAIN) && (GET_LEN(msg) == 8U)) {
+      if ((msg->data[7] & MAZDA_FILTER_STATE_BITS) == MAZDA_FILTER_STATE_BITS) {
+        safety.mazda_filter_owned = true;
+        safety.mazda_filter_quiet = true;
+      } else if (safety.mazda_filter_owned) {
+        mazda_filter_lost();
+      } else {
+        // not filtering, as before
+      }
+      safety.mazda_filter_status_ts = safety_ts;
+    }
+    const bool stray = safety.mazda_radar_off && (safety_get_ts_elapsed(safety_ts, safety.mazda_radar_off_ts) < MAZDA_FB_STRAY_US);
+    if ((msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN) || msg_matches(msg, MAZDA_CRZ_CTRL, MAZDA_MAIN)) && !stray) {
+      if (safety.mazda_filter_quiet) {
+        mazda_filter_lost();
+      }
+      safety.mazda_filter_quiet = false;
+      safety.mazda_radar_off = false;
+    }
+  }
+  if (mazda_has_fallback()) {
     if (msg_matches(msg, MAZDA_RADAR_UDS_RESP, MAZDA_MAIN) && safety.mazda_fb_requested && (GET_LEN(msg) == 8U)) {
       const bool acked = (msg->data[0] == 0x06U) && (msg->data[1] == 0x50U) && (msg->data[2] == 0x02U);
       if (acked && (safety_get_ts_elapsed(safety_ts, safety.mazda_fb_request_ts) < MAZDA_FB_ANSWER_US)) {
-        mazda_fb_radar_off();
+        if (safety_setup.mazda_filter_fallback) {
+          safety.mazda_radar_off = true;
+          safety.mazda_radar_off_ts = safety_ts;
+          safety.mazda_fb_requested = false;
+          safety.mazda_filter_quiet = true;
+        } else {
+          mazda_fb_radar_off();
+        }
       }
     }
-    if (safety.mazda_radar_off && msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN) &&
+    if (safety_setup.mazda_radar_fallback && safety.mazda_radar_off && msg_matches(msg, MAZDA_CRZ_INFO, MAZDA_MAIN) &&
         (safety_get_ts_elapsed(safety_ts, safety.mazda_radar_off_ts) >= MAZDA_FB_STRAY_US)) {
       mazda_fb_radar_back();
     }
@@ -131,7 +199,7 @@ static bool mazda_fallback_uds_tx(const CANPacket_t *msg) {
   const bool zeros = (msg->data[3] == 0U) && (msg->data[4] == 0U) && (msg->data[5] == 0U) && (msg->data[6] == 0U) && (msg->data[7] == 0U);
   const bool asked = safety.mazda_radar_off || safety.mazda_fb_requested;
   bool tx = false;
-  if (!safety_setup.mazda_radar_fallback || (msg->data[0] != 0x02U) || !zeros) {
+  if (!mazda_has_fallback() || (msg->data[0] != 0x02U) || !zeros) {
     tx = false;
   } else if ((msg->data[1] == 0x3eU) && (msg->data[2] == 0x80U)) {
     tx = asked;
@@ -150,8 +218,12 @@ static bool mazda_fallback_uds_tx(const CANPacket_t *msg) {
 }
 
 // The stand-in frames (both buses), the tracks and the static frame among them: only for a silenced radar.
+static bool mazda_fallback_radar_frame(const CANPacket_t *msg) {
+  return (msg->addr == MAZDA_RADAR_STATIC) || ((msg->addr >= MAZDA_RADAR_TRACK_1) && (msg->addr <= MAZDA_RADAR_TRACK_6));
+}
+
 static bool mazda_fallback_stand_in(const CANPacket_t *msg) {
-  const bool radar_frame = (msg->addr == MAZDA_RADAR_STATIC) || ((msg->addr >= MAZDA_RADAR_TRACK_1) && (msg->addr <= MAZDA_RADAR_TRACK_6));
+  const bool radar_frame = mazda_fallback_radar_frame(msg);
   const bool camera_copy = (msg->bus == (unsigned char)MAZDA_CAM) && ((msg->addr == MAZDA_CRZ_INFO) || (msg->addr == MAZDA_CRZ_CTRL));
   return radar_frame || camera_copy;
 }

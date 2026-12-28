@@ -337,7 +337,10 @@ class MadsCarController:
     # fork: or the Smart CAN Filter's confirmed mode: that radar stays online and reads this frame with its main on in
     # standby, its cruise frames kept off the car by the board (the user's 2026-11-15 choice).
     can_filter = getattr(self, "can_filter", None)
-    owned = (can_filter.control_active if can_filter is not None else self.radar_session.control_active) and CS.radar_bus_healthy
+    if can_filter is not None:
+      owned = (can_filter.control_active or getattr(self, "filter_bridging", False)) and CS.radar_bus_healthy
+    else:
+      owned = self.radar_session.control_active and CS.radar_bus_healthy
     race_cruise = self.radar_race and CC_SP.mads.active and (CS.mrcc_armed_raw or CS.cruise_available or CS.cruise_enabled)
     # Under the race controlsd drops latActive at a stop (|vEgo| <= max(minSteerSpeed, 0.3) or standstill); with MADS
     # still active and no steer fault the wheel stays white through the stop and the launch out of it, until latActive
