@@ -34,6 +34,18 @@ static bool mazda_mrcc_off_msg_valid(const CANPacket_t *msg) {
          (msg->data[5] == 0x00U) && (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
 }
 
+// The tire DIDs the vehicle page reads: 0x2A05-0x2A08 pressure, 0x2A0A-0x2A0D air temperature.
+static bool mazda_tpms_did_ok(uint8_t did) {
+  return (((did >= 0x05U) && (did <= 0x08U)) || ((did >= 0x0AU) && (did <= 0x0DU)));
+}
+
+// One ReadDataByIdentifier for a tire DID, as a single ISO-TP frame with zero padding, under MAZDA_PARAM_TPMS.
+static bool mazda_tpms_read_ok(const CANPacket_t *msg) {
+  return safety_setup.mazda_tpms && (msg->data[0] == 0x03U) && (msg->data[1] == 0x22U) && (msg->data[2] == 0x2AU) &&
+         mazda_tpms_did_ok(msg->data[3]) && (msg->data[4] == 0x00U) && (msg->data[5] == 0x00U) &&
+         (msg->data[6] == 0x00U) && (msg->data[7] == 0x00U);
+}
+
 // track msgs coming from OP so that we know what CAM msgs to drop and what to forward
 static void mazda_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, MAZDA_ENGINE_DATA, MAZDA_MAIN)) {
@@ -243,7 +255,8 @@ static bool mazda_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  if (msg_matches(msg, MAZDA_CLUSTER_UDS, MAZDA_MAIN) && !mazda_tpms_tx(msg)) {
+  // the vehicle page's tire reads (sunnypilot/car/mazda/tpms.py), and nothing else to that address
+  if (msg_matches(msg, MAZDA_TPMS_UDS, MAZDA_MAIN) && !mazda_tpms_read_ok(msg)) {
     tx = false;
   }
 
@@ -345,12 +358,12 @@ static void mazda_fwd_clear(const CANPacket_t *msg, uint8_t *clear) {
 #define MAZDA_COMMON_TX_MSGS \
   {MAZDA_LKAS, 0, 8, .check_relay = true, .disable_static_blocking = true}, \
   {MAZDA_CRZ_BTNS, 0, 8, .check_relay = false}, \
-  {MAZDA_LKAS_HUD, 0, 8, .check_relay = true, .disable_static_blocking = true},
+  {MAZDA_LKAS_HUD, 0, 8, .check_relay = true, .disable_static_blocking = true}, \
+  {MAZDA_TPMS_UDS, 0, 8, .check_relay = false},
 
 #define MAZDA_FORK_TX_MSGS \
   {MAZDA_AUTO_HOLD_BTN, 0, 8, .check_relay = false}, \
   {MAZDA_TURN_SWITCH, 0, 8, .check_relay = false}, \
-  {MAZDA_CLUSTER_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_ENGINE_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_TRANS_UDS, 0, 8, .check_relay = false}, \
   {MAZDA_CRZ_BTNS, MAZDA_CAM, 8, .check_relay = false},
@@ -460,9 +473,11 @@ static safety_config mazda_init(uint16_t param) {
   safety_setup.mazda_radar_race = radar_race && !longitudinal;
   safety_setup.mazda_longitudinal = longitudinal && !radar_race;
   safety_setup.mazda_race_probe = safety_setup.mazda_radar_race && GET_FLAG(param, MAZDA_PARAM_RACE_PROBE);
+  safety_setup.mazda_race_few_holds = safety_setup.mazda_radar_race && GET_FLAG(param, MAZDA_PARAM_RACE_FEW_HOLDS);
   safety_setup.mazda_eps_hw = GET_FLAG(param, MAZDA_PARAM_EPS_HW);
   safety_setup.mazda_tja_button = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_TJA_BUTTON);
   safety_setup.mazda_angle = GET_FLAG(param, MAZDA_PARAM_ANGLE);
+  safety_setup.mazda_tpms = GET_FLAG(param, MAZDA_PARAM_TPMS);
   // fork: the Auto Hold press; its frames are read unchecked (mazda_rx_unchecked) and the press needs both fresh
   safety_setup.mazda_auto_hold = GET_FLAG(safety_setup.current_safety_param_sp, MAZDA_PARAM_SP_AUTO_HOLD);
   // fork: the turn signal extension, read unchecked the same way

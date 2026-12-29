@@ -28,7 +28,7 @@ def decode_accel_cmd_raw(dat):
 def test_alert_command_relays_state_but_not_the_tja_churn(packer):
   # Preserve camera error and lane state, but clear TJA state that does not own the command.
   cam_msg = {"LINE_VISIBLE": 1, "LINE_NOT_VISIBLE": 0, "LANE_LINES": 2, "BIT1": 1,
-             "BIT2": 0, "BIT3": 0, "NO_ERR_BIT": 0, "ERR_BIT": 1,
+             "BIT2": 0, "BIT3": 0, "NO_ERR_BIT": 0, "FAULT_CLASS": 1,
              "TJA": 4, "TJA_TRANSITION": 3, "S1": 1, "S1_HBEAM": 0}
   dat = mazdacan.create_alert_command(packer, cam_msg, ldw=False, steer_required=False)[1]
   out = parse_frame(CAM_LANEINFO, dat)
@@ -41,7 +41,7 @@ def test_alert_command_sends_the_frame_the_cluster_draws(packer, steer_required)
   # On-car map 2026-09-30: the cluster draws the hands-on-wheel text only with the 0b111 code
   # and HANDS_ON_STEER_WARN_2 together; (0,1,0), (0,1,1), (7,1,0) and (0,0,1) draw nothing.
   cam_msg = {"LINE_VISIBLE": 0, "LINE_NOT_VISIBLE": 1, "LANE_LINES": 1, "BIT1": 1,
-             "BIT2": 0, "BIT3": 0, "NO_ERR_BIT": 0, "ERR_BIT": 0,
+             "BIT2": 0, "BIT3": 0, "NO_ERR_BIT": 0, "FAULT_CLASS": 0,
              "TJA": 0, "TJA_TRANSITION": 0, "S1": 0, "S1_HBEAM": 0}
   dat = mazdacan.create_alert_command(packer, cam_msg, ldw=False, steer_required=steer_required)[1]
   assert hands_code(dat) == ((0b111, 1, 1) if steer_required else (0, 0, 0))

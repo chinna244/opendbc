@@ -417,12 +417,20 @@ static bool mazda_race_same(const CANPacket_t *a, const CANPacket_t *b) {
   return same;
 }
 
-#define MAZDA_RACE_SLOT_CFG(probe_on, change, alt_us) { \
+// One hold in this many radar frames, about 8 a second, on a PCM that is held for only once it missed a frame
+// (MAZDA_PARAM_RACE_FEW_HOLDS). Held every cycle, 50 a second, PW67-188K2-E's radar ended cruise four times on two drives
+// (FCW_ALARM 6, no button or pedal; routes ff7df7d6f9c3403b/00000043 and 0000004f, the second with keep_addrs), and a
+// tester's build saw none with fewer than 20 holds in the second before. Why the radar does it is not known.
+// The echo is the accel only: a stop bit in a frame the PCM missed shows nowhere. The brake ECU, which acts on those,
+// takes each frame as it comes.
+#define MAZDA_RACE_HOLD_EVERY 6U
+
+#define MAZDA_RACE_SLOT_CFG(probe_on, every, change, alt_us) { \
   .addr = MAZDA_CRZ_INFO, .bus = MAZDA_MAIN, .delay_us = 0U, .max_age_us = MAZDA_RACE_FRESH_US, \
   .period_us = MAZDA_RACE_PERIOD_US, .beacon_addr = MAZDA_PCM_BEACON, \
   .hold_addr = MAZDA_RACE_HOLD_ADDR, .hold_gap_us = 2900U, .hold_after_us = 400U, .hold_lead_us = 200U, \
   .echo_addr = MAZDA_CRZ_EVENTS, .echo_byte = 3U, .read_us = MAZDA_RACE_READS_US, .keep_addrs = MAZDA_RACE_KEEPS, \
-  .probe = (probe_on), .hold_on_change = (change), .value = mazda_race_value, .same = mazda_race_same, .read_alt_us = (alt_us), \
+  .hold_every = (every), .probe = (probe_on), .hold_on_change = (change), .value = mazda_race_value, .same = mazda_race_same, .read_alt_us = (alt_us), \
 }
 
 static const RaceSlot *mazda_race_slot(void) {
@@ -437,15 +445,27 @@ static const RaceSlot *mazda_race_slot(void) {
   // nose to tail into the PCM's burst, and ours then ends after the read: seen with the radar's frame starting up to
   // 2.5 ms before 0xFD (a 2.6 s freeze, cruise fault). 2900 is what the panda's longest hold (4 ms) allows.
   // Past MAZDA_RACE_FRESH_US openpilot's request only hands back (mazda_race_build).
-  // The probe's slot (MAZDA_PARAM_RACE_PROBE) differs only in never holding the bus.
-  static const RaceSlot MAZDA_RACE_SLOTS[3] = {
-    MAZDA_RACE_SLOT_CFG(false, 0, 0U),
-    MAZDA_RACE_SLOT_CFG(true, 0, 0U),
-    MAZDA_RACE_SLOT_CFG(false, MAZDA_RACE_CHANGE, MAZDA_RACE_READ_ALT_US),
+  // The probe's slot (MAZDA_PARAM_RACE_PROBE) differs only in never holding the bus, the last two in holding it seldom: fork's, which
+  // a part gets instead of upstream's (long_mode.py apply_race_hold), and upstream's.
+  static const RaceSlot MAZDA_RACE_SLOTS[4] = {
+    MAZDA_RACE_SLOT_CFG(false, 0U, 0, 0U),
+    MAZDA_RACE_SLOT_CFG(true, 0U, 0, 0U),
+    MAZDA_RACE_SLOT_CFG(false, 0U, MAZDA_RACE_CHANGE, MAZDA_RACE_READ_ALT_US),
+    MAZDA_RACE_SLOT_CFG(false, MAZDA_RACE_HOLD_EVERY, 0, 0U),
   };
-  // fork: withdrawn while openpilot stands in for a silenced radar (mazda_fallback.h)
-  const uint8_t kind = safety_setup.mazda_race_probe ? 1U : (safety_setup.mazda_race_hold_on_change ? 2U : 0U);
-  return (safety_setup.mazda_radar_race && !safety.mazda_radar_off) ? &MAZDA_RACE_SLOTS[kind] : NULL;
+  const RaceSlot *slot = NULL;
+  if (!safety_setup.mazda_radar_race || safety.mazda_radar_off) {
+    // no race, or fork: withdrawn while openpilot stands in for a silenced radar (mazda_fallback.h)
+  } else if (safety_setup.mazda_race_probe) {
+    slot = &MAZDA_RACE_SLOTS[1];
+  } else if (safety_setup.mazda_race_hold_on_change) {
+    slot = &MAZDA_RACE_SLOTS[2];
+  } else if (safety_setup.mazda_race_few_holds) {
+    slot = &MAZDA_RACE_SLOTS[3];
+  } else {
+    slot = &MAZDA_RACE_SLOTS[0];
+  }
+  return slot;
 }
 
 // fork: the shadow copy of the radar's CRZ_CTRL carries openpilot's white wheel (byte 4 0x20, the bit the radar sets itself
