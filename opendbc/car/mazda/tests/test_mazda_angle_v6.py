@@ -571,6 +571,11 @@ class TestWatch:
     assert (r.w.dlim, r.w.slew) == (1724, 909)
     r.step(page=lambda c: slow(c, Page.SPEED, payload=speed_payload(60.)), v_kph=60.)
     assert (r.w.dlim, r.w.slew) == (angle_v6.applied_limit("R-S1", 120, True), angle_v6.applied_slew("R-S1", 120, True)) == (964, 909)
+    # overruled by the driver: stock's limit while RAISED stays set, and the raised one again after it
+    r.step(page=lambda c: limit_frame(c, raised=True, hand_limit=True))
+    assert r.w.raised and r.w.dlim == angle_v6.applied_limit("R-S1", 120, False) < 964
+    r.step(page=lambda c: limit_frame(c, raised=True))
+    assert r.w.dlim == 964
     r.step(page=lambda c: limit_frame(c, raised=False, c6_ok=False))
     assert (r.w.dlim, r.w.slew) == (angle_v6.applied_limit("R-S1", 120, False), 909)
 

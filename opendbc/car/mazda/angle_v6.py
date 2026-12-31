@@ -6,8 +6,9 @@ See the LICENSE.md file in the root directory for more details.
 
 The angle EPS V6 (build 0x16) on the host: log-only telemetry and checks for the first V6 drives (zoompilot-research
 eps_angle v6_2026-12-21, V6_IMPL_SPEC.md W7 and V6-T1, D02 sections 5 and 10, D03, D05 M10). Nothing here feeds the
-controller, the panda or an alert: carstate updates a LimitWatch after everything it acts on, and card_ext copies its
-values to carStateSP for the logs and zoomlink's angle report. A failure inside it is logged once and turns it off.
+controller or the panda; the applied ceiling (dlim) also scales the torque bar and times the steerSaturated alert: carstate updates a
+LimitWatch after everything it acts on, and card_ext copies its values to carStateSP for the logs and zoomlink's angle report.
+A failure inside it is logged once and turns it off.
 
 - The applied ceiling and slew. The EPS sends no dlim or slew (D05 amendment A10); they follow from the image it runs (its
   CAL_ID, V6_ROWS: D03's rows), the raised flag on its LIMIT page and the speed on its SPEED page, computed here as the cave
@@ -180,6 +181,7 @@ class LimitWatch:
     # the image the IDENT page named, the latest LIMIT page's RAISED, the SPEED page's speed, and the ceiling and slew there
     self.image: str | None = None
     self.raised = False
+    self.hand_limit = False
     self.v_raw: int | None = None
     self.dlim: int | None = None
     self.slew: int | None = None
@@ -232,6 +234,7 @@ class LimitWatch:
       self.limit_pages = fb.limit_pages
       page = fb.limit
       self.raised = page["raised"]
+      self.hand_limit = page["hand_limit"]
       self.zone_pages += page["zone"]
       self.twin_pages += page["twin"]
       self.rate_pages += page["rate"]
@@ -244,7 +247,8 @@ class LimitWatch:
       self.speed_diff_max = max(self.speed_diff_max, abs(self.speed_diff))
       self.speed_pages_over += abs(self.speed_diff) > angle.SPEED_MARGIN_KPH
     if self.image is not None and self.v_raw is not None:
-      self.dlim = applied_limit(self.image, self.v_raw, self.raised)
+      # overruled by the driver, the EPS keeps to stock's limit with RAISED still set (angle.py HAND_LIMIT)
+      self.dlim = applied_limit(self.image, self.v_raw, self.raised and not self.hand_limit)
       self.slew = applied_slew(self.image, self.v_raw, self.raised)
     else:
       self.dlim = self.slew = None
