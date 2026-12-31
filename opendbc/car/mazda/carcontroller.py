@@ -277,13 +277,22 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       apply_torque = 0
 
     self.quit_hold_orphan_frames = self.quit_hold_orphan_frames + 1 if CS.quit_hold_orphan else 0
+    # fork: a car left in its own cruise by a lost filter board is not openpilot's to see in cruiseState (filter_fallback.py)
+    filter_cancel = self.radar_fallback is not None and self.radar_fallback.cancel_wanted
+    fallback_presses = self.radar_fallback is not None and (self.radar_fallback.episode or self.radar_fallback.restoring_speed)
+
+    # RES releases the standstill hold, which stock MRCC owns under stock longitudinal and the radar
+    # race (there the panda keeps the radar's command while it holds). openpilot's own hold is released
+    # in-protocol, and takes RES only to restart an i-stopped engine (StandstillHold).
+    # fork: never while the driver's cancel, a radar fallback, a radar-quit hold's cancel or the MRCC cleanup has the buttons
+    restarting_engine = self.standstill_hold.restarting_engine and not (CS.cancel_button == 1 or fallback_presses or filter_cancel or
+                                                                       CS.quit_hold_orphan or self.mrcc_undo_pending)
+    resume = (CC.cruiseControl.resume and not self.radar_teardown) or restarting_engine
 
     # Under the radar teardown, do not cancel a stock MRCC engagement while the stock radar still owns the bus.
     stock_mrcc_owns_cruise = self.radar_teardown and not CS.radar_was_silenced
     # Under the race a disengage of openpilot's own (a fault, a lockout) does not cancel while the cruise
     # brake is on: the radar takes the PCM back and finishes the stop, where a cancel left the car coasting.
-    # fork: a car left in its own cruise by a lost filter board is not openpilot's to see in cruiseState (filter_fallback.py)
-    filter_cancel = self.radar_fallback is not None and self.radar_fallback.cancel_wanted
     braking_through = (self.radar_race or filter_cancel) and CS.friction_braking
     if (CC.cruiseControl.cancel or filter_cancel) and not stock_mrcc_owns_cruise and not braking_through:
       # A CANCEL landing with cruise already off is the stock main-off. The car answers its own
@@ -296,10 +305,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
         can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.CANCEL))
     else:
       self.cancel_counter = 0
-      # RES releases the standstill hold, which stock MRCC owns under stock longitudinal and the radar
-      # race (there the panda keeps the radar's command while it holds). Under the radar teardown the
-      # hold is released in-protocol and ICBM owns CRZ_BTNS.
-      if CC.cruiseControl.resume and not self.radar_teardown and self.frame % 5 == 0:
+      if resume and self.frame % 5 == 0:
         can_sends.append(mazdacan.create_button_cmd(self.packer, self.CP, CS.crz_btns_counter, Buttons.RESUME))
       # The PCM still in cruise after a radar-quit hold, with no radar behind it: the panda's CRZ_ENDED did not take
       elif self.quit_hold_orphan_frames >= CANCEL_SETTLE_FRAMES and self.frame % 10 == 0:
@@ -343,9 +349,8 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     # Suppress ICBM while cancel/resume is active or the MRCC cleanup owns CRZ_BTNS:
     # the wheel's press pattern owns the counter stream until release. Under a radar-quit hold the car still steps its set
     # speed on a press (route 00000076 t+214 to t+230.6), so ICBM goes on.
-    icbm_suppress = (CC.cruiseControl.cancel or filter_cancel or CC.cruiseControl.resume or CS.cancel_button == 1 or
-                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold_orphan or
-                     (self.radar_fallback is not None and (self.radar_fallback.episode or self.radar_fallback.restoring_speed)))
+    icbm_suppress = (CC.cruiseControl.cancel or filter_cancel or CC.cruiseControl.resume or restarting_engine or CS.cancel_button == 1 or
+                     self.mrcc_undo_pending or CS.tja_button == 1 or CS.quit_hold_orphan or fallback_presses)
     if not icbm_suppress:
       can_sends.extend(IntelligentCruiseButtonManagementInterface.update_icbm(self, CC_SP, CS, self.packer, self.frame, self.last_button_frame))
 
@@ -582,7 +587,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     long_active = CC.longActive and control_ready
     sm = self.standstill_hold
     sm.update(long_engaged, stopping, CS.out.standstill, CC.actuators.accel, CS.body_hold,
-              gas_pressed=CS.out.gasPressed, v_ego=CS.out.vEgo)
+              gas_pressed=CS.out.gasPressed, v_ego=CS.out.vEgo, i_stopped=CS.i_stopped)
 
     accel = self.accel_shaper.update(long_active, CC.actuators.accel, self.accel_last, sm, CS.out.standstill,
                                      CS.body_hold, CS.out.vEgoRaw, CS.gear_box, CS.out.aEgo,
@@ -694,7 +699,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     sm = self.standstill_hold
     sm.update(long_active, stopping or gas_tap_stop, CS.out.standstill,
               accel_req, CS.body_hold, gas_pressed=CS.out.gasPressed, v_ego=CS.out.vEgo,
-              radar_hold=CS.radar_hold)
+              radar_hold=CS.radar_hold, i_stopped=CS.i_stopped)
     accel = self.accel_shaper.update(long_active, accel_req, self.accel_last, sm, CS.out.standstill,
                                      CS.body_hold, CS.out.vEgoRaw, CS.gear_box, CS.out.aEgo,
                                      CC.hudControl.leadVisible, CS.out.gasPressed, long_active,

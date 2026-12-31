@@ -589,8 +589,8 @@ class TestCruisingWhiteWheel:
   def drive(cc, cs, n, state=CONFIRMED, age=0, **kw):
     """n full update() frames with the board's status; returns (frame, payload) of every bus-0 HUD frame."""
     hud = []
-    # a teardown field the full update's car state helper does not set: kept on the CarState
-    cs.radar_bus_healthy = kw.pop("radar_bus_healthy", True)
+    if not cc.radar_teardown:  # a teardown field the race's car state helper does not set: kept on the CarState
+      cs.radar_bus_healthy = kw.pop("radar_bus_healthy", True)
     for _ in range(n):
       cs.can_filter_state, cs.can_filter_age = state, (age if state is not None else STATUS_FRESH_FRAMES)
       cc.can_filter.receive([state] if state is not None and age == 0 else [], cs.can_filter_age)

@@ -57,6 +57,10 @@ MAIN_CAN_WITNESSES = {"PEDALS": ("ACC_ACTIVE", round(0.2 / DT_CTRL)), "ENGINE_DA
 
 # EPB.HOLD_STATE once the body ECU has taken the standstill hold
 HOLD_STATE_HOLDING = 3
+# GEAR_RELATED.I_STOP_STATE from the engine shutting down for an i-stop until the car has moved off again
+I_STOP_ENGINE_OFF_STATES = (6, 7, 9)  # STOPPING, STOPPED, RESTARTING
+# The engine runs from here: the body lets a standstill hold go 10 to 20 ms after the restart passes it.
+ENGINE_RUNNING_RPM = 500
 # MSG_05 (0x9E) IGNITION_STATE while the car is on, 2 once it is switched off. panda reads the same bits as ignitionCan.
 IGNITION_STATE_RUN = 6
 
@@ -66,6 +70,11 @@ def body_holds(pt) -> bool:
   takes the hold whether or not Auto Hold is on, and EPB.HOLD_STATE is what stock MRCC relaxes on.
   GEAR.BRAKE_HOLD joins it only with Auto Hold armed; on its own it still means the car is held."""
   return pt["EPB"]["HOLD_STATE"] == HOLD_STATE_HOLDING or pt["GEAR"]["BRAKE_HOLD"] == 1
+
+
+def i_stopped(pt) -> bool:
+  """Whether i-stop has the engine off, from the powertrain parser's values. Never true on a car without i-stop."""
+  return pt["GEAR_RELATED"]["I_STOP_STATE"] in I_STOP_ENGINE_OFF_STATES and pt["ENGINE_DATA"]["RPM"] < ENGINE_RUNNING_RPM
 
 
 class CarState(CarStateBase, MadsCarState, CarStateExt):
@@ -223,6 +232,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.camera_view_monitor = False
     # The body ECU owns the standstill brake hold.
     self.body_hold = False
+    self.i_stopped = False
     # The last Auto Hold button (0x203) and EPB (0x79) frames, latched by CarInterface.update (auto_hold.py).
     self.auto_hold_button_raw: bytes | None = None
     self.auto_hold_button_age = 0
@@ -603,6 +613,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # Gear engaged in the box: 1-6 forward, 0 P, 14 R, 15 mid-shift.
     self.gear_box = int(cp.vl["GEAR"]["GEAR_BOX"])
     self.body_hold = body_holds(cp.vl)
+    self.i_stopped = i_stopped(cp.vl)
     if self.CP.openpilotLongitudinalControl:
       # The PCM hands the DSC the braking (CRZ_EVENTS, 0x21F) and the DSC answers while it applies it (0x21E).
       self.friction_braking = bool(cp.vl["CRZ_EVENTS"]["BRAKE_REQUEST"]) and bool(cp.vl["NEW_MSG_33"]["BRAKE_ACTIVE"])
@@ -917,6 +928,8 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       ("CLUSTER_DISPLAY", float("nan")),
       # A body without the standstill hold never sends it a hold state, so it never gates canValid.
       ("EPB", float("nan")),
+      # i-stop's state
+      ("GEAR_RELATED", float("nan")),
       # Read for key-off, and fork: for the LAS button behind a blind camera; a body that does not send it just never reports one.
       ("MSG_05", float("nan")),
     ]

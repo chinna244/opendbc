@@ -13,8 +13,8 @@ import pytest
 
 from opendbc.car import DT_CTRL
 from opendbc.car.mazda import mazdacan
-from opendbc.car.mazda.tests.conftest import (CRZ_BTNS, CRZ_CTRL, CRZ_INFO, LongCtrlState, accel_cmd_raw, addrs, frame, frames,
-                                              parse_frame, step, step_long)
+from opendbc.car.mazda.tests.conftest import (CRZ_BTNS, CRZ_CTRL, CRZ_INFO, LongCtrlState, SendButtonState, accel_cmd_raw, addrs,
+                                              car_controller, frame, frames, mazda_car_state, parse_frame, step, step_long)
 from opendbc.car.mazda.longitudinal import RELEASE_DEBOUNCE_FRAMES, RESUME_UNLATCH_LATCHED_FRAMES, STOP_SPEED, AccelShaper, GasTapStop, \
   StandstillHold
 from opendbc.car.mazda.values import CarControllerParams
@@ -340,6 +340,58 @@ def test_resume_presses_res_under_the_race(cc, cs):
   assert presses and all(p["RES"] == 1 for p in presses)
 
 
+@pytest.mark.parametrize("teardown", [False, True], ids=["race", "teardown"])
+def test_an_i_stopped_engine_is_restarted_with_res(teardown):
+  """openpilot's own latched stop with the engine off: RES until it runs and the release pulse throughout, the command
+  relaxed until the body lets go. ICBM keeps off the buttons meanwhile."""
+  cc = car_controller(teardown=teardown)
+  cs = mazda_car_state(cc.CP, cc.CP_SP)
+
+  def run(t, stopping=False, **kwargs):
+    plan = dict(accel=-1.0, long_state=STOPPING) if stopping else dict(accel=0.8)
+    sent = []
+    for _ in range(seconds(t)):
+      sent.extend(step(cc, cs, standstill=True, cruise_engaged=True, send_button=SendButtonState.increase, **plan, **kwargs)[1])
+    return sent
+
+  def res(sent):
+    return [parse_frame(CRZ_BTNS, d)["RES"] for d in frames(sent, CRZ_BTNS)]
+
+  run(3.0, stopping=True)
+  run(1.0, stopping=True, body_hold=True)
+  assert not any(res(run(2.0, stopping=True, body_hold=True, i_stopped=True)))
+
+  run(0.1, body_hold=True, i_stopped=True)
+  restart = run(0.4, body_hold=True, i_stopped=True)
+  assert res(restart) == [1] * 8  # 20 Hz, and only RES
+  requests = frames(restart, CRZ_INFO)
+  assert requests and all(stop_bits(d) == (0, 0, 1) for d in requests)
+  assert all(accel_cmd_raw([(CRZ_INFO, d, 0)]) == -1 for d in requests)
+
+  running = run(1.0)
+  assert not any(res(running)[1:])
+  assert 8 <= sum(stop_bits(d)[2] for d in frames(running, CRZ_INFO)) <= 10
+
+
+def test_the_engine_restart_leaves_the_buttons_to_a_radar_quit_cancel():
+  """fork: no RES against the cancel that ends a PCM still in cruise with no radar behind it."""
+  cc = car_controller(teardown=False)
+  cs = mazda_car_state(cc.CP, cc.CP_SP)
+  stopped = dict(standstill=True, cruise_engaged=True, body_hold=True)
+  for _ in range(seconds(3.0)):
+    step(cc, cs, accel=-1.0, long_state=STOPPING, **stopped)
+  for _ in range(seconds(0.3)):
+    step(cc, cs, accel=0.8, i_stopped=True, **stopped)
+  assert cc.standstill_hold.restarting_engine
+  for _ in range(seconds(0.2)):  # nor against the driver's cancel
+    assert not frames(step(cc, cs, accel=0.8, i_stopped=True, cancel_button=1, **stopped)[1], CRZ_BTNS)
+  cs.quit_hold_orphan = True
+  sent = []
+  for _ in range(seconds(0.5)):
+    sent.extend(step(cc, cs, accel=0.8, i_stopped=True, **stopped)[1])
+  assert cc.standstill_hold.restarting_engine
+  presses = [parse_frame(CRZ_BTNS, d) for d in frames(sent, CRZ_BTNS)]
+  assert presses and all(p["CAN_OFF"] == 1 and p["RES"] == 0 for p in presses)
 
 
 @pytest.mark.parametrize("seed", range(20))

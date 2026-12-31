@@ -1,5 +1,5 @@
 # behaviour lock digests (lock.py): one per test, sha256 of its trace
-# 1146 tests, 4717813 calls
+# 1146 tests, 4719149 calls
 0f526f36ee9b482e opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_against_torque_driver
 56644d80635b698d opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_engage_with_gas_pressed
 16a7eab4c45fb614 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_allow_user_brake_at_zero_speed
@@ -89,7 +89,7 @@ cfb9e1c84e7ce806 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_steer
 fc38727f9a6313c5 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_the_cars_safety_frames_always_pass
 36c049041530089e opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_the_press_on_route_281
 0a3e9ab328b1b6d7 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_tja_button_never_pressed_on_the_car_side
-a70cbbb71f04c9e8 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_tx_hook_on_wrong_safety_mode
+b0becd52f0ceaa2a opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_tx_hook_on_wrong_safety_mode
 aa96d17d23fa8ede opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_tx_msg_in_scanned_range
 763dc0afb24e04fb opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_vehicle_moving
 f0a6122d8a085d08 opendbc/safety/tests/test_mazda.py::TestMazdaSafety::test_vehicle_moving_bits
@@ -186,7 +186,7 @@ d11c7adeb66d8fa1 opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_th
 3736483758d2529b opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_the_cars_safety_frames_always_pass
 49943a33f56f9f0d opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_the_press_on_route_281
 76c1fe39eaed8c0b opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_tja_button_never_pressed_on_the_car_side
-4391665cb8729956 opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_tx_hook_on_wrong_safety_mode
+7fe5ada690ea9634 opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_tx_hook_on_wrong_safety_mode
 ea8d62c8902deece opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_tx_msg_in_scanned_range
 a2db0ea9aa1c45a9 opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_upstream_envelope_without_the_bit
 1d13b3cc6c0ff1a0 opendbc/safety/tests/test_mazda.py::TestMazdaEpsSafety::test_vehicle_moving
@@ -350,7 +350,7 @@ b41071ffcc683035 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::t
 8bb9629f12a28e9f opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_radars_release_pulse_never_breaks_openpilots_stop
 141c454b9ed79f17 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_the_standstill_hand_back_without_controls_ends_with_the_driver_or_the_radar
 8742be112452e689 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tja_button_never_pressed_on_the_car_side
-4b7d9c5ac10690b7 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tx_hook_on_wrong_safety_mode
+ac64676f468b3df9 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tx_hook_on_wrong_safety_mode
 dfc6997c7fe1b4b2 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_tx_msg_in_scanned_range
 62df46b8a7fbc4cd opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_upstream_envelope_without_the_bit
 60c2ecb190327043 opendbc/safety/tests/test_mazda.py::TestMazdaRadarRaceSafety::test_vehicle_moving
@@ -476,7 +476,7 @@ deb83dd18027a1b6 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafet
 6e52cd8c324d80e3 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_the_cars_safety_frames_always_pass
 90532870335c310c opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_the_press_on_route_281
 bab823ecd236bcfc opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_tja_button_never_pressed_on_the_car_side
-6471ca6161e0fa24 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_tx_hook_on_wrong_safety_mode
+f3145f7ccd568e9e opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_tx_hook_on_wrong_safety_mode
 3f8aa78a3c2a2eec opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_tx_msg_in_scanned_range
 a1af7f7dcd5d56d7 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_unexpected_radar_tracks_blocked
 25e4af6befda06d4 opendbc/safety/tests/test_mazda.py::TestMazdaRadarTeardownSafety::test_upstream_envelope_without_the_bit
@@ -606,7 +606,7 @@ dcdcf471b5c4c001 opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::t
 452f957c3d1a355e opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_the_cars_safety_frames_always_pass
 1b1e9d397a827e2c opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_the_press_on_route_281
 5e49b38f8d4ae1cf opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_tja_button_never_pressed_on_the_car_side
-51fd14c4896c7c8d opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_tx_hook_on_wrong_safety_mode
+331f7358186fd484 opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_tx_hook_on_wrong_safety_mode
 20675438d783b96f opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_tx_msg_in_scanned_range
 f1e903d676db047b opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_unexpected_radar_tracks_blocked
 45d89e0b2e813fee opendbc/safety/tests/test_mazda.py::TestMazdaCanFilterSafety::test_upstream_envelope_without_the_bit
@@ -820,7 +820,7 @@ de9f60e29758e3d5 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety:
 16bc6472b042e029 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_steering_disengage_with_control_request
 865eb8248d8edf7e opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_tja_button_never_pressed_on_the_car_side
 8ba4164a093918c9 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_torque_frames_rejected
-f6306610e5c43918 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_tx_hook_on_wrong_safety_mode
+5e85f4edc89a4ad6 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_tx_hook_on_wrong_safety_mode
 79b448693c03d47a opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_tx_msg_in_scanned_range
 f95e09180d09f22d opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_vehicle_moving
 e40e2d10ec103dd5 opendbc/safety/tests/test_mazda_angle.py::TestMazdaAngleSafety::test_vehicle_moving_bits
@@ -849,7 +849,7 @@ a57d33545493ed53 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_fwd_h
 e98ac8008d287c0d opendbc/safety/tests/test_defaults.py::TestNoOutput::test_rx_checks_unused_msgs
 913afda28754c75a opendbc/safety/tests/test_defaults.py::TestNoOutput::test_rx_hook
 e13b2a8e06c3791c opendbc/safety/tests/test_defaults.py::TestNoOutput::test_spam_can_buses
-77b601722d527a45 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_hook_on_wrong_safety_mode
+2b2380e11148d844 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_hook_on_wrong_safety_mode
 3fe188a69d0dfeb5 opendbc/safety/tests/test_defaults.py::TestNoOutput::test_tx_msg_in_scanned_range
 4f056c83d68808b4 opendbc/safety/tests/test_defaults.py::TestSilent::test_default_controls_not_allowed
 227e31e2155289a7 opendbc/safety/tests/test_defaults.py::TestSilent::test_fwd_hook
@@ -857,7 +857,7 @@ c231e644bbc2e856 opendbc/safety/tests/test_defaults.py::TestSilent::test_manuall
 8d7e8bdd636103b8 opendbc/safety/tests/test_defaults.py::TestSilent::test_rx_checks_unused_msgs
 6da9ac2e1ae50542 opendbc/safety/tests/test_defaults.py::TestSilent::test_rx_hook
 f3bce00ce3dd9102 opendbc/safety/tests/test_defaults.py::TestSilent::test_spam_can_buses
-ae55b0db8439ed1a opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_hook_on_wrong_safety_mode
+58916fce4775a689 opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_hook_on_wrong_safety_mode
 05af186404c976c5 opendbc/safety/tests/test_defaults.py::TestSilent::test_tx_msg_in_scanned_range
 2a3c5804e4ca3b79 opendbc/safety/tests/test_defaults.py::TestAllOutput::test_default_controls_not_allowed
 5f9810ac28e9fd93 opendbc/safety/tests/test_defaults.py::TestAllOutput::test_fwd_hook
@@ -883,13 +883,13 @@ c81af9d3dbc9c060 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::te
 a3a19298a8d09e59 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_mode_change_clears_padding
 c7f9b5597a69da40 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_rx_decision_mismatch
 44d3d5d4c8c9cf9e opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_same_time
-1da0d986361fc0d1 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_state_mismatch
+668ff78a94b02ef2 opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_state_mismatch
 49ba68116ed7c97e opendbc/safety/tests/test_defaults.py::TestSafetyRedundancy::test_tx_decision_mismatch
 af4c50f3d9bfe2ac opendbc/safety/tests/test_defaults.py::TestMadsModeChange::test_mads_flags_kept_across_mode_change
 22aa97f43264a35f opendbc/safety/tests/test_defaults.py::TestMadsModeChange::test_mads_state_reset_on_mode_change
 bf00cbf72a4ca017 opendbc/safety/tests/test_defaults.py::TestHeartbeat::test_engaged_mismatch
 e219419f65099ddc opendbc/safety/tests/test_defaults.py::TestModeCount::test_relay_malfunction_after_two_ticks
-b0515e45f7274d6f opendbc/safety/tests/test_defaults.py::TestSafetyConfigs::test_hooks
+a8a1681b823f9da9 opendbc/safety/tests/test_defaults.py::TestSafetyConfigs::test_hooks
 c8f4b48789e24a2b opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[0-0]
 a9c7c9a316557fdb opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[0-1]
 95c9962f5940b79e opendbc/safety/tests/behaviour_lock/fuzz_mazda.py::test_fuzz[64-0]
