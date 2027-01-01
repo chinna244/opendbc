@@ -4,9 +4,8 @@ Copyright (c) 2026-, Zeph Leggett.
 This file is part of zoompilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-import numpy as np
 
-from opendbc.car import DT_CTRL, rate_limit
+from opendbc.car import DT_CTRL, clip, interp, rate_limit
 from opendbc.car.mazda.values import CarControllerParams
 
 # Stock body-latched releases use a RESUME_UNLATCHING pulse of 9 wire frames, the latched-family mode.
@@ -354,7 +353,7 @@ class AccelShaper:
   def _kick_push(gear: int, v_ego: float) -> float:
     """The push while kicked from this gear: stock's ceiling, under the kick's own limit."""
     P = CarControllerParams
-    return min(float(np.interp(v_ego, P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V)), P.KICK_ACCEL.get(gear, P.ACCEL_MAX))
+    return min(float(interp(v_ego, P.ACCEL_CEILING_BP, P.ACCEL_CEILING_V)), P.KICK_ACCEL.get(gear, P.ACCEL_MAX))
 
   def _update_kick(self, long_active: bool, plan_accel: float, v_ego: float, v_set: float,
                    lead_visible: bool = True) -> None:
@@ -439,10 +438,10 @@ class AccelShaper:
     if accel > 0.:
       # Shape positive commands to stock MRCC's ceiling and build rate at this speed.
       ceiling_v = P.LAUNCH_CEILING_V if self.launch and self.straight else P.ACCEL_CEILING_V
-      ceiling = float(np.interp(v_ego, P.ACCEL_CEILING_BP, ceiling_v))
+      ceiling = float(interp(v_ego, P.ACCEL_CEILING_BP, ceiling_v))
       if 1 <= self.gear <= P.LOW_GEAR_MAX and not self.shifting:
         # 1st and 2nd take a firmer rolling pull-away: no push there dropped a gear (none while the shift out runs)
-        ceiling = max(ceiling, float(np.interp(v_ego, P.LOW_GEAR_CEILING_BP, P.LOW_GEAR_CEILING_V)))
+        ceiling = max(ceiling, float(interp(v_ego, P.LOW_GEAR_CEILING_BP, P.LOW_GEAR_CEILING_V)))
       if self.upshift_hold_frames > 0:
         # Just upshifted at low speed: ask for what the new gear can give without kicking back down.
         ceiling = min(ceiling, P.UPSHIFT_HOLD_ACCEL)
@@ -455,7 +454,7 @@ class AccelShaper:
         ceiling = min(ceiling, P.KICK_SIXTH_ACCEL_NO_LEAD)  # an open road: the pull the gear below holds
       elif self.kick_from in P.KICK_ACCEL:
         ceiling = min(ceiling, P.KICK_ACCEL[self.kick_from])
-      build = float(np.interp(v_ego, P.ACCEL_BUILD_BP, P.ACCEL_BUILD_V)) * DT_CTRL
+      build = float(interp(v_ego, P.ACCEL_BUILD_BP, P.ACCEL_BUILD_V)) * DT_CTRL
       step_cap = max(last, 0.) + build
       if climb:
         # Back from a rolling gas override: climb quickly to the pull the car already had, no further.
@@ -470,7 +469,7 @@ class AccelShaper:
     """Walk the command up from last toward ACCEL_BRAKE_RELEASE_MAX, never past this gear's cap (the push that
     drops it a gear); never lowers accel."""
     P = CarControllerParams
-    top = float(np.interp(v_ego, *self.brake_release_top))  # by speed under the race, the fixed one otherwise
+    top = float(interp(v_ego, *self.brake_release_top))  # by speed under the race, the fixed one otherwise
     cap = self._gear_cap(self.gear, v_ego)  # a kick never runs here: any brake request ends one
     if cap is not None:
       top = min(top, cap)
@@ -526,7 +525,7 @@ class AccelShaper:
 
     accel, plain, baseline = 0., False, 0.
     if long_active:
-      accel = float(np.clip(plan_accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
+      accel = float(clip(plan_accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
       # Continue a bounded release ramp while stopped because the plan may not break static hold.
       if self.release_ramp is None or not standstill:
         self.breakaway_frames = 0

@@ -185,6 +185,7 @@ class LimitWatch:
     self.v_raw: int | None = None
     self.dlim: int | None = None
     self.slew: int | None = None
+    self.limit_key: tuple | None = None  # what image, dlim and slew were last worked out from: they change with a page, not a frame
     # page LIMIT's flags this ignition: pages with each, and pages with any of them while no hand was on the wheel
     self.limit_pages = 0
     self.zone_pages = 0
@@ -229,7 +230,6 @@ class LimitWatch:
 
   def _update(self, fb: angle.AngleFeedback, v_ego_raw: float, wheel_deg: float, pressed: bool,
               lkas_effective: float | None = None) -> None:
-    self.image = image_of(fb.firmware)
     if fb.limit_pages != self.limit_pages and fb.limit is not None:
       self.limit_pages = fb.limit_pages
       page = fb.limit
@@ -246,12 +246,16 @@ class LimitWatch:
       self.speed_diff = fb.speed["speed_used_kph"] - v_ego_raw * 3.6
       self.speed_diff_max = max(self.speed_diff_max, abs(self.speed_diff))
       self.speed_pages_over += abs(self.speed_diff) > angle.SPEED_MARGIN_KPH
-    if self.image is not None and self.v_raw is not None:
-      # overruled by the driver, the EPS keeps to stock's limit with RAISED still set (angle.py HAND_LIMIT)
-      self.dlim = applied_limit(self.image, self.v_raw, self.raised and not self.hand_limit)
-      self.slew = applied_slew(self.image, self.v_raw, self.raised)
-    else:
-      self.dlim = self.slew = None
+    limit_key = (fb.firmware, self.v_raw, self.raised, self.hand_limit)
+    if limit_key != self.limit_key:
+      self.limit_key = limit_key
+      self.image = image_of(fb.firmware)
+      if self.image is not None and self.v_raw is not None:
+        # overruled by the driver, the EPS keeps to stock's limit with RAISED still set (angle.py HAND_LIMIT)
+        self.dlim = applied_limit(self.image, self.v_raw, self.raised and not self.hand_limit)
+        self.slew = applied_slew(self.image, self.v_raw, self.raised)
+      else:
+        self.dlim = self.slew = None
 
     steering = fb.fresh and fb.reason in angle.DRIVE_REASONS
     self._ceiling(steering, lkas_effective)

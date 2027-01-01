@@ -1,21 +1,27 @@
 import math
 from collections.abc import Mapping
+from typing import Literal
 
 from opendbc.car.carlog import carlog
-from opendbc.can.dbc import DBC, Signal, SignalType
+from opendbc.can.dbc import DBC, Msg, Signal, SignalType
 
 
 class CANPacker:
   def __init__(self, dbc_name: str):
     self.dbc = DBC(dbc_name)
     self.counters: dict[int, int] = {}
+    self.layouts: dict[int, tuple[Literal["little", "big"], dict[str, int]] | None] = {}
 
   def pack(self, address: int, values: Mapping[str, float]) -> bytearray:
     msg = self.dbc.addr_to_msg.get(address)
     if msg is None:
       carlog.error(f"msg not found for {address=}")
       return bytearray()
+    if address not in self.layouts:
+      self.layouts[address] = message_layout(msg)
+    layout = self.layouts[address]
     dat = bytearray(msg.size)
+    packed = 0
     counter_set = False
     for name, value in values.items():
       sig = msg.sigs.get(name)
@@ -25,9 +31,15 @@ class CANPacker:
       ival = int(math.floor((value - sig.offset) / sig.factor + 0.5))
       if ival < 0:
         ival = (1 << sig.size) + ival
-      set_value(dat, sig, ival)
+      if layout is None:
+        set_value(dat, sig, ival)
+      else:
+        mask, shift = (1 << sig.size) - 1, layout[1][name]
+        packed = packed & ~(mask << shift) | (ival & mask) << shift
       if sig.type == SignalType.COUNTER or sig.name == "COUNTER":
         counter_set = True
+    if layout is not None:
+      dat[:] = packed.to_bytes(msg.size, layout[0])
     # a counter may be split across signals
     counter_sigs = [s for s in msg.sigs.values() if s.type == SignalType.COUNTER or s.name == "COUNTER"]
     if counter_set:
@@ -56,6 +68,19 @@ class CANPacker:
     if len(dat) == 0:
       return 0, b'', bus
     return addr, bytes(dat), bus
+
+
+def message_layout(msg: Msg) -> tuple[Literal["little", "big"], dict[str, int]] | None:
+  """The byte order and each signal's lowest bit with the whole message as one integer, so a message is packed without going
+  byte by byte. None for a message with both byte orders or a signal that does not fit it: set_value packs those."""
+  sigs = msg.sigs.values()
+  little = all(s.is_little_endian for s in sigs)
+  if not little and any(s.is_little_endian for s in sigs):
+    return None
+  if any(s.size > 64 or max(s.msb, s.lsb) // 8 >= msg.size for s in sigs):
+    return None
+  return ("little", {s.name: s.lsb for s in sigs}) if little else \
+         ("big", {s.name: (msg.size - 1 - s.lsb // 8) * 8 + s.lsb % 8 for s in sigs})
 
 
 def set_value(msg: bytearray, sig: Signal, ival: int) -> None:

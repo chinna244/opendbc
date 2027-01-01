@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from opendbc.can import CANPacker
-from opendbc.car import Bus, DT_CTRL, rate_limit, structs
+from opendbc.car import Bus, DT_CTRL, clip, interp, rate_limit, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_driver_steer_torque_limits
 from opendbc.car.interfaces import CarControllerBase
@@ -244,18 +244,18 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
       # The delivered torque wanted, inside the EPS's ceiling and at its slew, so the command
       # never asks for what the EPS will not apply or leads what it does. eps_model.py.
       ceiling = eps_model.ceiling(speed_kph)
-      delivered = float(np.clip(CC.actuators.torque * self.params.STEER_MAX, -ceiling, ceiling))
+      delivered = float(clip(CC.actuators.torque * self.params.STEER_MAX, -ceiling, ceiling))
 
       # Yield a share of the command to a driver pushing against it.
       driver_opposing = -np.sign(delivered) * CS.out.steeringTorque
-      delivered *= float(np.interp(driver_opposing, self.params.STEER_OVERRIDE_BP, self.params.STEER_OVERRIDE_V))
+      delivered *= float(interp(driver_opposing, self.params.STEER_OVERRIDE_BP, self.params.STEER_OVERRIDE_V))
       delivered = rate_limit(delivered, self.command_last, -self.params.EPS_SLEW, self.params.EPS_SLEW)
 
       # Never boosted past the map's knee: above it the request moves 3.6 counts per delivered
       # count and the panda's 10 a frame could not come back down as the fade rises, overshooting.
       if boosting:
         top = max(eps_model.linear_limit(speed_kph), abs(delivered))
-        delivered = float(np.clip(delivered / fade, -top, top))
+        delivered = float(clip(delivered / fade, -top, top))
       new_torque = int(round(eps_model.request_for(delivered, speed_kph)))
 
       # Use the worst sample plus margin to stay inside panda's fresher driver-torque envelope.
@@ -694,7 +694,7 @@ class CarController(CarControllerBase, IntelligentCruiseButtonManagementInterfac
     on_radar = not long_active or (CS.radar_hold and not gas_tap_stop)
     if on_radar:
       # The PCM is on the radar's command; ours picks up from it.
-      self.accel_last = float(np.clip(CS.radar_accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) \
+      self.accel_last = float(clip(CS.radar_accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX)) \
                         if CS.radar_acc_active else 0.
     sm = self.standstill_hold
     sm.update(long_active, stopping or gas_tap_stop, CS.out.standstill,

@@ -1,5 +1,5 @@
 # functions common among cars
-import numpy as np
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from enum import ReprEnum, StrEnum, EnumType, auto, IntFlag
 from dataclasses import replace
@@ -90,8 +90,25 @@ class Bus(StrEnum):
   ap_party = auto()
 
 
+def clip(x, lo, hi):
+  """np.clip for one number, without numpy's per-call overhead."""
+  return min(max(x, lo), hi) if lo == lo and hi == hi else float('nan')  # a nan bound gives nan, as there
+
+
+def interp(x, xp, fp):
+  """np.interp for one number on a short table, by its formula, without numpy's per-call overhead."""
+  if x >= xp[-1]:
+    return fp[-1]
+  if x <= xp[0]:
+    return fp[0]
+  if len(xp) == 1:
+    return fp[0]  # x is nan
+  i = min(bisect_right(xp, x) - 1, len(xp) - 2)  # a nan sorts past the end, and comes out as nan
+  return (fp[i + 1] - fp[i]) / (xp[i + 1] - xp[i]) * (x - xp[i]) + fp[i]
+
+
 def rate_limit(new_value, last_value, dw_step, up_step):
-  return float(np.clip(new_value, last_value + dw_step, last_value + up_step))
+  return float(clip(new_value, last_value + dw_step, last_value + up_step))
 
 
 def make_tester_present_msg(addr, bus, subaddr=None, suppress_response=False):

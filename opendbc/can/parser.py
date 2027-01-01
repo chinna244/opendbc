@@ -36,6 +36,18 @@ class MessageState:
       carlog.warning(f"CANParser: {hex(self.address)} {self.name} {msg}")
       self.last_warning_log_nanos = last_update_nanos
 
+  def __post_init__(self):
+    # where each signal sits in the whole message read as one integer, so a message is decoded with one shift and mask per
+    # signal. None for a signal that does not fit the message: get_raw_value reads what there is of it
+    self.names = tuple(sig.name for sig in self.signals)
+    self.raw_fields: list[tuple[bool, int, int] | None] = []
+    for sig in self.signals:
+      if sig.is_little_endian:
+        fits, shift = sig.msb // 8 < self.size, sig.lsb
+      else:
+        fits, shift = sig.lsb // 8 < self.size, (self.size - 1 - sig.lsb // 8) * 8 + sig.lsb % 8
+      self.raw_fields.append((sig.is_little_endian, shift, (1 << sig.size) - 1) if fits else None)
+
   def parse(self, nanos: int, dat: bytes) -> bool:
     tmp_vals: list[float] = [0.0] * len(self.signals)
     checksum_failed = False
@@ -46,8 +58,14 @@ class MessageState:
     if self.first_seen_nanos == 0:
       self.first_seen_nanos = nanos
 
+    whole = len(dat) == self.size
+    little, big = int.from_bytes(dat, "little"), int.from_bytes(dat, "big")
     for i, sig in enumerate(self.signals):
-      tmp = sig.get_raw_value(dat)
+      raw_field = self.raw_fields[i]
+      if whole and raw_field is not None:
+        tmp = ((little if raw_field[0] else big) >> raw_field[1]) & raw_field[2]
+      else:
+        tmp = sig.get_raw_value(dat)
       if sig.is_signed:
         tmp -= ((tmp >> (sig.size - 1)) & 0x1) * (1 << sig.size)
 
@@ -70,13 +88,11 @@ class MessageState:
     if checksum_failed or counter_failed:
       return False
 
-    if not self.vals:
-      self.vals = [0.0] * len(self.signals)
+    self.vals = tmp_vals
+    if not self.all_vals:
       self.all_vals = [[] for _ in self.signals]
-
-    for i, v in enumerate(tmp_vals):
-      self.vals[i] = v
-      self.all_vals[i].append(v)
+    for vals, v in zip(self.all_vals, tmp_vals, strict=True):
+      vals.append(v)
 
     self.timestamps.append(nanos)
 
@@ -110,10 +126,9 @@ class VLDict(dict):
     super().__init__()
     self.parser = parser
 
-  def __getitem__(self, key):
-    if key not in self:
-      self.parser._add_message(key)
-    return super().__getitem__(key)
+  def __missing__(self, key):
+    self.parser._add_message(key)
+    return self[key]
 
 
 class CANParser:
@@ -126,6 +141,7 @@ class CANParser:
     self.vl_all: dict[int | str, dict[str, list[float]]] = {}
     self.ts_nanos: dict[int | str, dict[str, int]] = {}
     self.addresses: set[int] = set()
+    self.updated_addrs: set[int] = set()  # of the last update: the only messages with anything in vl_all
     self.message_states: dict[int, MessageState] = {}
 
     for name_or_addr, freq in messages:
@@ -183,6 +199,8 @@ class CANParser:
 
   @property
   def bus_timeout(self) -> bool:
+    if self._last_update_nanos <= self.last_nonempty_nanos:
+      return False
     ignore_alive = all(s.ignore_alive for s in self.message_states.values())
     bus_timeout_threshold = 500 * 1_000_000
     for st in self.message_states.values():
@@ -218,11 +236,12 @@ class CANParser:
     if strings and not isinstance(strings[0], list | tuple):
       strings = [strings]
 
-    for addr in self.addresses:
-      for k in self.vl_all[addr]:
-        self.vl_all[addr][k].clear()
+    for addr in self.updated_addrs:
+      for vals in self.vl_all[addr].values():
+        vals.clear()
 
     updated_addrs: set[int] = set()
+    self.updated_addrs = updated_addrs
     for entry in strings:
       t = entry[0]
       frames = entry[1]
@@ -237,14 +256,9 @@ class CANParser:
         if state.parse(t, dat):
           updated_addrs.add(address)
 
-          vl_addr = self.vl[address]
-          vl_all_addr = self.vl_all[address]
-          ts_addr = self.ts_nanos[address]
-
-          for i, sig in enumerate(state.signals):
-            vl_addr[sig.name] = state.vals[i]
-            vl_all_addr[sig.name] = state.all_vals[i]
-            ts_addr[sig.name] = state.timestamps[-1]
+          self.vl[address].update(zip(state.names, state.vals, strict=True))
+          self.vl_all[address].update(zip(state.names, state.all_vals, strict=True))
+          self.ts_nanos[address].update(dict.fromkeys(state.names, t))
 
       if not bus_empty:
         self.last_nonempty_nanos = t

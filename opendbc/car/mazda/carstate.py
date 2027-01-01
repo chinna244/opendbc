@@ -688,7 +688,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
       self.angle_watch.update(self.angle_fb, ret.vEgoRaw, ret.steeringAngleDeg, ret.steeringPressed or hands_on,
                               self.lkas_effective)
 
-    if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS:
+    if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS.value:
       # LKAS is enabled at 52kph going up and disabled at 45kph going down
       # wait for LKAS_BLOCK signal to clear when going up since it lags behind the speed sometimes
       if speed_kph > LKAS_LIMITS.ENABLE_SPEED and not lkas_blocked:
@@ -745,7 +745,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     self.crz_speed = ret.cruiseState.speed = cp.vl["CRZ_EVENTS"]["CRZ_SPEED"] * CV.KPH_TO_MS
     if self.radar_fallback is not None and self.radar_fallback.held_speed is not None:
       ret.cruiseState.speed = self.radar_fallback.held_speed  # fork: the driver's, until the car's is back at it
-    if self.CP_SP.flags & MazdaFlagsSP.OCEANIA_CLUSTER and ret.cruiseState.speed > 0:
+    if self.CP_SP.flags & MazdaFlagsSP.OCEANIA_CLUSTER.value and ret.cruiseState.speed > 0:
       ret.cruiseState.speedCluster = (cp.vl["CRZ_EVENTS"]["CRZ_SPEED"] / 0.98 + 1.) * CV.KPH_TO_MS
 
     # Stock LKAS must be switched on: the EPS applies no LKAS torque otherwise. Off is LANE_LINES 0
@@ -777,7 +777,7 @@ class CarState(CarStateBase, MadsCarState, CarStateExt):
     # Check if LKAS is disabled due to lack of driver torque when all other states indicate
     # it should be enabled (steer lockout). Don't warn until we actually get lkas active
     # and lose it again, i.e, after initial lkas activation
-    if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS:
+    if not self.CP.flags & MazdaFlags.STEER_TO_ZERO_EPS.value:
       ret.steerFaultTemporary = self.lkas_allowed_speed and lkas_blocked
     else:
       # The EPS's standby (TRACK_STATE) is never a fault: a stop, a driver override or the 3 s re-arm.

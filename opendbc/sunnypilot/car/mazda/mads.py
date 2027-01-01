@@ -196,7 +196,7 @@ class MadsCarController:
     budget raises camera_tja_stuck. Stale camera data or openpilot not steering sends nothing.
     """
     can_sends = []
-    if not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON:
+    if not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value:
       return can_sends
 
     native_tja = int(CS.cam_laneinfo["TJA"]) if CS.cam_laneinfo_live else None
@@ -236,7 +236,7 @@ class MadsCarController:
     # ECU directly, so the button the driver declared as the lateral switch also arms cruise.
     # Answer with the driver's own MRCC master press until raw PEDALS confirms the arm is gone.
     can_sends = []
-    if not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON:
+    if not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value:
       return can_sends
 
     raw_armed = bool(CS.mrcc_armed_raw)
@@ -372,7 +372,7 @@ class MadsCarController:
       button_activity = CS.tja_button or CS.mrcc_button or CS.cancel_button or CC.cruiseControl.cancel or speed_buttons
 
     white_allowed = (
-      bool(self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON) and
+      bool(self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value) and
       CS.cam_laneinfo_live and
       white_hud_allowlist_base(CS.cam_laneinfo_raw) is not None and
       CC.hudControl.visualAlert == VisualAlert.none and
@@ -428,7 +428,7 @@ class MadsCarState(MadsCarStateBase):
     on_pressed = btns["MODE_Y"] == 1
     brake_restricted = self.CP.alternativeExperience & (ALTERNATIVE_EXPERIENCE.MADS_DISENGAGE_LATERAL_ON_BRAKE |
                                                        ALTERNATIVE_EXPERIENCE.MADS_PAUSE_LATERAL_ON_BRAKE)
-    standby = (not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON and self.mads_available and not self.mads_enabled and
+    standby = (not self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value and self.mads_available and not self.mads_enabled and
                self.mads_feedback_age < MADS_ON_STANDBY_FRAMES and ret.cruiseState.available and self.out.cruiseState.available and
                not self.cruise_enabled and not self.out.cruiseState.enabled and
                not (self.cancel_button or self.resume_button or self.accel_button or self.decel_button) and
@@ -458,10 +458,10 @@ class MadsCarState(MadsCarStateBase):
     # BIT1 is active-low: a 0 on the bus-0 parser is the wheel's MRCC master press. Gated on
     # the declaration (an undeclared wheel's idle level is unknown) and held unpressed until
     # the wheel's first frame: parser zeros before it would decode as a phantom press.
-    if self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON:
+    if self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value:
       self.crz_btns_seen = self.crz_btns_seen or len(cp.vl_all["CRZ_BTNS"]["BIT1"]) > 0
       self.mrcc_button = int(btns["BIT1"] == 0) if self.crz_btns_seen else 0
     else:
       self.mrcc_button = 0
     # Only a car declared to have the physical TJA button reports it as the MADS switch.
-    self.tja_button = int(btns["TJA_BUTTON"] == 1) if self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON else 0
+    self.tja_button = int(btns["TJA_BUTTON"] == 1) if self.CP_SP.flags & MazdaFlagsSP.TJA_BUTTON.value else 0

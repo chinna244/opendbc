@@ -34,9 +34,8 @@ Every angle on the wire has the sign of 0x082 STEER_ANGLE (openpilot steeringAng
 """
 from enum import IntEnum
 
-import numpy as np
 
-from opendbc.car import DT_CTRL, structs
+from opendbc.car import DT_CTRL, clip, structs
 from opendbc.car.carlog import carlog
 from opendbc.car.lateral import AngleSteeringLimitsVM, apply_steer_angle_limits_vm, get_max_angle_delta_vm, get_max_angle_vm
 from opendbc.car.mazda.angle_v6_rows import CLAMP_ROWS
@@ -1280,15 +1279,15 @@ class AngleSender:
       angle = apply_steer_angle_limits_vm(plan, self.apply_angle_last, v_ego_raw, wheel_deg, True, AngleLimits, self.VM)
       clamp = fb.eps_clamp_deg
       if clamp is not None:
-        angle = float(np.clip(angle, -clamp, clamp))
+        angle = float(clip(angle, -clamp, clamp))
       # the step again, after the lateral-accel ceiling and the EPS's clamp: at a crawl in a tight turn the ceiling moves
       # with each wobble of vEgoRaw (3.8 deg in one frame at 6 km/h), and the panda checks the step on every frame. Its
       # own ceiling is taken 1 m/s slower, looser than this one, so a target that comes down to it over a few frames passes
       step = self.max_step(v_ego_raw)
-      angle = float(np.clip(angle, self.apply_angle_last - step, self.apply_angle_last + step))
+      angle = float(clip(angle, self.apply_angle_last - step, self.apply_angle_last + step))
       # on the 0.1 deg grid the panda sees, so the next step is measured from what went out (the panda's 2.5 deg
       # cap is exact: a float step of 2.5 must never round to 26 counts)
-      target = int(np.clip(round(angle * DEG_TO_CAN), -PANDA_MAX_ANGLE, PANDA_MAX_ANGLE))
+      target = int(clip(round(angle * DEG_TO_CAN), -PANDA_MAX_ANGLE, PANDA_MAX_ANGLE))
       self.apply_angle_last = self.output_deg = target / DEG_TO_CAN
       self.drive_frames += 1
       return MODE_DRIVE, target
@@ -1330,7 +1329,7 @@ class AngleSender:
     elif fb.cause != Cause.NONE:
       self.cause = fb.cause
     self.apply_angle_last = self.output_deg = wheel_deg
-    self.standby_target = int(np.clip(round(wheel_deg * DEG_TO_CAN), -PANDA_MAX_ANGLE, PANDA_MAX_ANGLE))
+    self.standby_target = int(clip(round(wheel_deg * DEG_TO_CAN), -PANDA_MAX_ANGLE, PANDA_MAX_ANGLE))
     return MODE_STANDBY, self.standby_target
 
 
